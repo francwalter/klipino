@@ -41,6 +41,7 @@ class BackupImage(val time: Long, val open: () -> InputStream)
  * Versions 3 and 4 are versions 1 and 2 with sensitive entries in the JSON export ("sensitive", with their "expires" deadline).
  * They are written only when a backup holds sensitive text, so a reader that predates them refuses the file instead of
  * restoring passwords as ordinary text. Every backup without sensitive text is written as before.
+ * Versions 5 and 6 carry password-encrypted clips; older readers refuse them rather than restoring cipher text as plain clips.
  */
 object BackupCodec {
     /** A fixed part of the file format, kept from the app's former name, so older backups and exports still open. */
@@ -63,6 +64,8 @@ object BackupCodec {
     private const val VERSION_IMAGES: Byte = 2
     private const val VERSION_SENSITIVE: Byte = 3
     private const val VERSION_SENSITIVE_IMAGES: Byte = 4
+    private const val VERSION_CLIP_ENCRYPTION: Byte = 5
+    private const val VERSION_CLIP_ENCRYPTION_IMAGES: Byte = 6
     private const val HEADER_SIZE = 33
     private const val SALT_OFFSET = 9
     private const val BLOCK_SIZE = 1 shl 16
@@ -102,7 +105,13 @@ object BackupCodec {
         require(iterations in MIN_ITERATIONS..MAX_ITERATIONS) { "Iterations out of range" }
         require(images.size <= MAX_IMAGES) { "Too many images" }
         val sensitive = entries.any { it.sensitive }
-        val version = when { images.isEmpty() -> if (sensitive) VERSION_SENSITIVE else VERSION; sensitive -> VERSION_SENSITIVE_IMAGES; else -> VERSION_IMAGES }
+        val clipEncryption = entries.any { it.encrypted }
+        val version = when {
+            clipEncryption -> if(images.isEmpty())VERSION_CLIP_ENCRYPTION else VERSION_CLIP_ENCRYPTION_IMAGES
+            images.isEmpty() -> if (sensitive) VERSION_SENSITIVE else VERSION
+            sensitive -> VERSION_SENSITIVE_IMAGES
+            else -> VERSION_IMAGES
+        }
         val header = ByteBuffer.allocate(HEADER_SIZE).put(MAGIC).put(version).putInt(iterations)
             .put(ByteArray(16).also(random::nextBytes)).put(ByteArray(8).also(random::nextBytes)).array()
         val sealer = ChunkSealer(out, deriveKey(password, header, iterations), header,
@@ -147,8 +156,9 @@ object BackupCodec {
         fill(0, MAGIC.size + 1)
         if (!isBackup(header)) throw BackupException("NOT_A_BACKUP")
         val version = header[MAGIC.size]
-        val withImages = version == VERSION_IMAGES || version == VERSION_SENSITIVE_IMAGES
-        if (version != VERSION && version != VERSION_SENSITIVE && !withImages) throw BackupException("UNSUPPORTED_VERSION")
+        val withImages = version == VERSION_IMAGES || version == VERSION_SENSITIVE_IMAGES || version == VERSION_CLIP_ENCRYPTION_IMAGES
+        if (version != VERSION && version != VERSION_SENSITIVE && version != VERSION_CLIP_ENCRYPTION &&
+            version != VERSION_CLIP_ENCRYPTION_IMAGES && !withImages) throw BackupException("UNSUPPORTED_VERSION")
         fill(MAGIC.size + 1, HEADER_SIZE)
         val iterations = ByteBuffer.wrap(header, MAGIC.size + 1, 4).int
         if (iterations !in MIN_ITERATIONS..MAX_ITERATIONS) throw BackupException("NOT_A_BACKUP")
@@ -157,7 +167,8 @@ object BackupCodec {
             catch (_: IllegalArgumentException) { throw BackupException(DAMAGED) } // e.g. empty password on some providers
         val plain = DataInputStream(ChunkOpener(data, key, header, if (withImages) MAX_WITH_IMAGES_BYTES else MAX_PLAINTEXT_BYTES.toLong()))
         return try {
-            fun opened(json: InputStream, count: Int) = HistoryExport.readJsonWhole(json, maxEntries).let { Opened(it.entries, count, plain, it.colors, it.settings, it.exportedAt) }
+            fun opened(json: InputStream, count: Int) = HistoryExport.readJsonWhole(json,maxEntries,MAX_ENCRYPTED_TEXT_BYTES)
+                .let { Opened(it.entries,count,plain,it.colors,it.settings,it.exportedAt) }
             if (!withImages) opened(plain, 0)
             else {
                 val count = plain.readInt()

@@ -33,10 +33,10 @@ class DaemonClient(private val context: Context) {
     data class Row(val id:Long,val time:Long,val preview:String,val sensitive:Boolean=false,val expiry:Expiry?=null,
         val pinned:Boolean=false,val title:String?=null,val folder:String?=null,
         /** The preview is the whole text, so it can be copied without another read. */
-        val complete:Boolean=false)
+        val complete:Boolean=false,val encrypted:Boolean=false)
     data class Page(val status:Bundle,val rows:List<Row>,val total:Int,val generation:Long,val offline:Boolean,val issue:String="")
     data class TextResult(val text:String?,val issue:String="",val sensitive:Boolean=false,val expiry:Expiry?=null,
-        val pinned:Boolean=false,val title:String?=null,val folder:String?=null)
+        val pinned:Boolean=false,val title:String?=null,val folder:String?=null,val encrypted:Boolean=false,val passwordReminder:String?=null)
     /** Which entries a page shows. */
     data class Filter(val pinnedOnly:Boolean=false,val folder:String?=null)
     // Asynchronous messages are not held behind a pending layout pass, so history updates show a frame sooner.
@@ -329,14 +329,15 @@ class DaemonClient(private val context: Context) {
         val marked=bundle.getBooleanArray("sensitive")
         val boots=bundle.getIntArray("expiryBoots")
         val deadlines=bundle.getLongArray("expiryTimes")
-        val pinned=bundle.getBooleanArray("pinned");val complete=bundle.getBooleanArray("complete")
+        val pinned=bundle.getBooleanArray("pinned");val complete=bundle.getBooleanArray("complete");val encrypted=bundle.getBooleanArray("encrypted")
         val titles=bundle.getStringArray("titles");val folders=bundle.getStringArray("entryFolders")
         return ids.indices.map { i -> Row(ids[i],times[i],previews[i],marked?.getOrNull(i)?:false,
             deadlines?.getOrNull(i)?.takeIf { it>0 }?.let { Expiry(boots?.getOrNull(i)?:-1,it) },
-            pinned?.getOrNull(i)?:false,titles?.getOrNull(i),folders?.getOrNull(i),complete?.getOrNull(i)?:false) }
+            pinned?.getOrNull(i)?:false,titles?.getOrNull(i),folders?.getOrNull(i),complete?.getOrNull(i)?:false,encrypted?.getOrNull(i)?:false) }
     }
-    private fun row(entry:Entry,query:String,shown:Boolean)=Row(entry.id,entry.timestamp,listPreview(entry.text,query,entry.sensitive,shown),entry.sensitive,entry.expiry,
-        entry.pinned,entry.title,entry.folder,!entry.sensitive && entry.text.length<=180)
+    private fun row(entry:Entry,query:String,shown:Boolean)=Row(entry.id,entry.timestamp,
+        if(entry.encrypted)context.getString(R.string.clip_encrypted) else listPreview(entry.text,query,entry.sensitive,shown),
+        entry.sensitive,entry.expiry,entry.pinned,entry.title,entry.folder,!entry.sensitive && !entry.encrypted && entry.text.length<=180,entry.encrypted)
     private fun policy(bundle:Bundle,snapshot:Snapshot) {
         bundle.putBoolean("captureSensitive",snapshot.captureSensitive)
         bundle.putBoolean("autoDeleteSensitive",snapshot.autoDeleteSensitive)
@@ -690,7 +691,8 @@ class DaemonClient(private val context: Context) {
     fun liveText(id:Long):TextResult?=live { service ->
         val entry=service.entry(id)
         if(entry.getBoolean("ok"))TextResult(entry.getString("text"),sensitive=entry.getBoolean("sensitive"),pinned=entry.getBoolean("pinned"),
-            title=entry.getString("title"),folder=entry.getString("folder")) else null
+            title=entry.getString("title"),folder=entry.getString("folder"),encrypted=entry.getBoolean("encrypted"),
+            passwordReminder=entry.getString("passwordReminder")) else null
     }
     private fun <T> live(read:(IClipboardDaemon)->T?):T? {
         val service=remote ?: return null
@@ -788,14 +790,15 @@ class DaemonClient(private val context: Context) {
             fun offlineText():TextResult {
                 val entry=savedHistory().entries.firstOrNull { it.id==id }
                 return TextResult(entry?.text,sensitive=entry?.sensitive?:false,expiry=entry?.expiry,pinned=entry?.pinned?:false,
-                    title=entry?.title,folder=entry?.folder)
+                    title=entry?.title,folder=entry?.folder,encrypted=entry?.encrypted?:false,passwordReminder=entry?.passwordReminder)
             }
             val value=try {
                 if(service!=null && service.asBinder().isBinderAlive) {
                     val entry=service.entry(id)
                     if(entry.getBoolean("ok"))TextResult(entry.getString("text"),sensitive=entry.getBoolean("sensitive"),
                         expiry=entry.getLong("expiryTime").takeIf { it>0 }?.let { Expiry(entry.getInt("expiryBoot",-1),it) },
-                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"))
+                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"),
+                        encrypted=entry.getBoolean("encrypted"),passwordReminder=entry.getString("passwordReminder"))
                     else TextResult(null,entry.getString("issue","HISTORY_READ_FAILED").orEmpty())
                 }else offlineText()
             } catch(t:Exception) {
@@ -820,11 +823,12 @@ class DaemonClient(private val context: Context) {
                     if(!entry.getBoolean("ok"))null
                     else id to TextResult(entry.getString("text"),sensitive=entry.getBoolean("sensitive"),
                         expiry=entry.getLong("expiryTime").takeIf { it>0 }?.let { Expiry(entry.getInt("expiryBoot",-1),it) },
-                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"))
+                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"),
+                        encrypted=entry.getBoolean("encrypted"),passwordReminder=entry.getString("passwordReminder"))
                 } else {
                     val byId=savedHistory().entries.associateBy { it.id }
                     ids.mapNotNull { id -> byId[id]?.let { id to TextResult(it.text,sensitive=it.sensitive,expiry=it.expiry,pinned=it.pinned,
-                        title=it.title,folder=it.folder) } }
+                        title=it.title,folder=it.folder,encrypted=it.encrypted,passwordReminder=it.passwordReminder) } }
                 }
             } catch (_:Exception) { emptyList() }
             main.post {

@@ -9,7 +9,8 @@ import java.security.SecureRandom
  * auto-delete falls on (0 for none), and never gets a later one.
  */
 data class ImportItem(val text: String, val timestamp: Long, val pinned: Boolean, val title: String? = null, val folder: String? = null,
-                      val sensitive: Boolean = false, val deadline: Long = 0)
+                      val sensitive: Boolean = false, val deadline: Long = 0, val encrypted: Boolean = false,
+                      val passwordReminder: String? = null)
 /**
  * [added] counts restored entries that are kept; [skipped] counts the ones the age or size limits turned away;
  * [removed] counts entries already saved that the limits removed to make room for the restored ones;
@@ -392,6 +393,20 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
     fun setPinnedMany(ids: Collection<Long>, pinned: Boolean): Int =
         if (pinned) updateEntries(ids, mirror = false) { if (it.sensitive) it else it.copy(pinned = true) }
         else unprotect(ids, unpin = true, unfile = false)
+    /** Replaces one plain clip with its password-encrypted text without changing its title or place. */
+    fun encryptEntry(id: Long, ciphertext: String, reminder: String?): Boolean {
+        expire()
+        val current = entry(id) ?: return false
+        if (current.encrypted) throw StoreException("ENTRY_ALREADY_ENCRYPTED")
+        val encrypted = current.copy(text = ciphertext, encrypted = true, passwordReminder = reminder?.takeIf { it.isNotBlank() })
+        if (!encrypted.storable) throw StoreException("INVALID_ENCRYPTED_CLIP")
+        val next = state.entries.map { if (it.id == id) encrypted else it }
+        requireRoom(next)
+        // Encryption must not make the chosen clip or another entry disappear to satisfy the existing retention limits.
+        if (limited(state.copy(entries = next)).entries.size != next.size) throw StoreException("HISTORY_STORAGE_FULL")
+        commit(state.copy(entries = next), mirror = true)
+        return true
+    }
     /** Moving between folders keeps an entry protected; taking it out of its folder is [setPinnedMany]'s unpinning for folders. */
     fun moveToFolder(ids: Collection<Long>, folder: String?): Int {
         val label = cleanLabel(folder, MAX_FOLDER_LENGTH)
@@ -489,6 +504,7 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
         if (index < 0) return false
         val entry = current[index]
         if (entry.sensitive) throw StoreException("SENSITIVE_ENTRY_READ_ONLY")
+        if (entry.encrypted) throw StoreException("ENCRYPTED_ENTRY_READ_ONLY")
         val newTitle = if (updateTitle) cleanLabel(title, MAX_TITLE_LENGTH) else entry.title
         if (entry.text == text && entry.title == newTitle) return true
         val duplicates = if (state.duplicateMode == DuplicateMode.UNIQUE_TEXT) current.filter { it.id != id && it.text == text } else emptyList()
@@ -577,7 +593,11 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
         var expired = 0
         val wall = wallMillis()
         for (raw in if (inOrder) items else items.sortedByDescending { it.timestamp }) {
-            if (validText(raw.text) != null) continue
+            val valid = if(raw.encrypted) raw.text.toByteArray(Charsets.UTF_8).size in 1..MAX_ENCRYPTED_TEXT_BYTES &&
+                ClipCipher.isEncryptedPayload(raw.text) && raw.passwordReminder?.let {
+                    it.length > MAX_CLIP_REMINDER_LENGTH || utf8Length(it) > MAX_CLIP_REMINDER_BYTES
+                } != true else validText(raw.text) == null && raw.passwordReminder == null
+            if (!valid) continue
             // Sensitive text may be filed, but never pinned or titled.
             val item = if (raw.sensitive) raw.copy(pinned = false, title = null) else raw
             var expiry: Expiry? = null
@@ -592,7 +612,8 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
                 if (expiry != null && (now.boot < 0 || now.elapsed < 0)) { expired++; continue }
             }
             val title = cleanLabel(item.title, MAX_TITLE_LENGTH); val folder = cleanLabel(item.folder, MAX_FOLDER_LENGTH)
-            eligible.add(Entry(0, item.timestamp.coerceAtLeast(0), item.text, item.sensitive, expiry, item.pinned, title, folder))
+            eligible.add(Entry(0,item.timestamp.coerceAtLeast(0),item.text,item.sensitive,expiry,item.pinned,title,folder,item.encrypted,
+                item.passwordReminder))
             if (inOrder && positions.put(item.text, eligible.lastIndex) != null) repeated.add(item.text)
         }
         // A backup with one matching note on each side must still match on a second restore,
@@ -608,7 +629,8 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
         val incoming = ArrayList<Entry>()
         // A backup can have two copies at the same millisecond, even with the same labels.
         // Pair each with at most one local entry. Plain exports continue to match by text and time.
-        fun Entry.key() = if (inOrder) ImportItem(text, timestamp, pinned, title, folder) else ImportItem(text, timestamp, false)
+        fun Entry.key() = if (inOrder) ImportItem(text,timestamp,pinned,title,folder,encrypted=encrypted,passwordReminder=passwordReminder)
+            else ImportItem(text,timestamp,false,encrypted=encrypted,passwordReminder=passwordReminder)
         val copies = HashMap<ImportItem, ArrayDeque<Int>>()
         existing.forEachIndexed { index, entry ->
             if (matchesByText(entry.text)) positions[entry.text] = index
@@ -725,7 +747,7 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
             !entry.expired(now) && (!pinnedOnly || entry.pinned) && inFolder(entry, folder) &&
                 entry.folder?.let { name -> excludedFolders.none { it.equals(name, ignoreCase = true) } } != false &&
                 (query.isEmpty() || !(noSensitive && entry.sensitive) &&
-                    (wanted.inside(entry.text) || entry.title?.let(wanted::inside) == true))
+                    ((!entry.encrypted && wanted.inside(entry.text)) || entry.title?.let(wanted::inside) == true))
         }
         // Reading through a long history for a word is shared between the processor's cores; the order of the list is kept.
         return if (query.isEmpty() || entries.size < 2_000) entries.filter(matches)

@@ -756,12 +756,12 @@ class MainActivity:Activity() {
     }
     private fun rowClick(id:Long) { if(home.adapter.selecting)home.adapter.toggle(id) else {
         hints.tapped();home.hintRetired=hints.learned
-        copyEntry(id)
+        if(home.adapter.shown().firstOrNull { it.id==id }?.encrypted==true)preview(id) else copyEntry(id)
     } }
     private fun copyEntry(id:Long) {
         val token=++navigation
         // Short texts arrive whole with the list: copy at once, without asking the recorder again.
-        rows.firstOrNull { it.id==id && it.complete && !it.sensitive && !client.expired(it.expiry) }?.let { row ->
+        rows.firstOrNull { it.id==id && it.complete && !it.sensitive && !it.encrypted && !client.expired(it.expiry) }?.let { row ->
             // The system clipboard call can take ~20 ms; keep it off the main thread so the tap answers at once.
             val label=s(R.string.app_name)
             clipboardWriter.execute {
@@ -776,6 +776,7 @@ class MainActivity:Activity() {
             operationIssue=""
             val text=result.text
             if(text==null || client.expired(result.expiry)){notifyUser(R.string.entry_gone);closePage();refresh();return@getText}
+            if(result.encrypted){preview(id);return@getText}
             val label=s(R.string.app_name)
             clipboardWriter.execute {
                 val ok=putClipboard(label,text,result.sensitive)
@@ -786,6 +787,13 @@ class MainActivity:Activity() {
     private fun copyPart(value:String) {
         if(!putClipboard(s(R.string.app_name),value))notifyUser(R.string.copy_failed_title)
         else if(settings.returnAfterCopy)finish() else notifyUser(R.string.copied)
+    }
+    private fun copyDecrypted(id:Long,text:String,sensitive:Boolean) {
+        val label=s(R.string.app_name)
+        clipboardWriter.execute {
+            val ok=putClipboard(label,text,sensitive)
+            main.post { if(!isDestroyed) { if(ok)copied(id) else notifyUser(R.string.copy_failed_title) } }
+        }
     }
     private fun copied(id:Long) {
         if(settings.returnAfterCopy)finish() else { notifyUser(R.string.copied);flash(id) }
@@ -808,7 +816,7 @@ class MainActivity:Activity() {
                     val full=sheet(R.string.port_full_text) { content,d ->
                         content.addView(ui.text(text,17f).apply {
                             tag="entry-text";setTextIsSelectable(true);isSaveEnabled=false
-                            ClipboardPayload.protectSelection(this,client,id){notifyUser(R.string.entry_gone);refresh()}
+                            if(!result.encrypted)ClipboardPayload.protectSelection(this,client,id){notifyUser(R.string.entry_gone);refresh()}
                         })
                         content.addView(ui.space(16))
                         content.addView(ui.button(s(R.string.port_retry),primary=true){d.dismiss();copyEntry(id)})
@@ -935,7 +943,7 @@ class MainActivity:Activity() {
         when(action) {
             HistoryHome.Action.CLOSE->home.adapter.clearSelection()
             HistoryHome.Action.ALL->if(rows.size<listTotal) { selectAllPending=true;focusCount=listTotal;refresh() } else home.adapter.selectAll()
-            HistoryHome.Action.COPY->joined(chosen) { text,sensitive ->
+            HistoryHome.Action.COPY->if(chosen.any { it.encrypted })notifyUser(R.string.clip_selection_locked) else joined(chosen) { text,sensitive ->
                 if(putClipboard(s(R.string.app_name),text,sensitive)) { home.adapter.clearSelection();notifyText(resources.getQuantityString(R.plurals.copied_count,ids.size,ids.size)) }
                 else notifyUser(R.string.copy_failed_title)
             }
@@ -946,7 +954,7 @@ class MainActivity:Activity() {
                 val apply={ command({it.setPinned(pinIds,pin)}) { home.adapter.clearSelection();notifyUser(if(pin)R.string.pinned_done else R.string.unpinned_done) } }
                 if(pin)apply() else confirmUnprotect(pinIds,true,false,R.string.protect_unpin_title,R.string.unpin,apply)
             }
-            HistoryHome.Action.SHARE->if(chosen.any { it.sensitive })notifyUser(R.string.sensitive_not_shareable) else joined(chosen) { text,sensitive ->
+            HistoryHome.Action.SHARE->if(chosen.any { it.encrypted })notifyUser(R.string.clip_selection_locked) else if(chosen.any { it.sensitive })notifyUser(R.string.sensitive_not_shareable) else joined(chosen) { text,sensitive ->
                 if(sensitive)notifyUser(R.string.sensitive_not_shareable) else share(text)
             }
             HistoryHome.Action.DELETE->commandFor(R.string.port_delete_failed,R.string.port_delete_failed_body,{it.deleteEntries(ids.toLongArray())}) {
@@ -959,7 +967,10 @@ class MainActivity:Activity() {
         val ids=chosen.map { it.id }
         sheet(R.string.selection_more_title) { box,dialog ->
             val single=chosen.singleOrNull();val sensitive=chosen.any { it.sensitive }
-            if(single!=null && !single.sensitive)ui.actionRow(box,s(R.string.edit),R.drawable.ic_edit,client.connected()) { dialog.dismiss();edit(single.id) }
+            if(single!=null && !single.sensitive && !single.encrypted)ui.actionRow(box,s(R.string.edit),R.drawable.ic_edit,client.connected()) { dialog.dismiss();edit(single.id) }
+            if(single!=null && !single.encrypted)ui.actionRow(box,s(R.string.clip_encrypt),R.drawable.ic_lock,client.connected()) {
+                dialog.dismiss();encryptClip(single.id)
+            }
             ui.actionRow(box,s(R.string.move_to_folder),R.drawable.ic_folder,client.connected()) { dialog.dismiss();folderSheet(ids) }
             if(ids.size>1)ui.actionRow(box,s(R.string.merge),R.drawable.ic_merge,client.connected() && !sensitive) { dialog.dismiss();mergeSheet(chosen) }
             if(single!=null)ui.actionRow(box,s(R.string.move_to_top),R.drawable.ic_top,client.connected()) {
@@ -972,6 +983,22 @@ class MainActivity:Activity() {
             // A row that is off gets its reason, as in the list's own menu.
             if(!client.connected())ui.paragraph(box,s(R.string.connect_mutation))
             else if(ids.size>1 && sensitive)ui.paragraph(box,s(R.string.sensitive_not_mergeable))
+        }
+    }
+    private fun encryptClip(id:Long) {
+        if(!client.connected()){notConnected();return}
+        client.getText(id) { result ->
+            if(!visible || isFinishing || isDestroyed)return@getText
+            val text=result.text
+            if(text==null || client.expired(result.expiry) || result.encrypted) {
+                notifyUser(R.string.entry_gone);refresh();return@getText
+            }
+            ClipPasswordDialogs.encrypt(this,text) { ciphertext,reminder ->
+                if(!visible || isFinishing || isDestroyed)return@encrypt
+                commandFor(R.string.operation_failed,R.string.operation_body,{it.encryptEntry(id,ciphertext,reminder)}) {
+                    home.adapter.clearSelection();refresh();notifyUser(R.string.clip_encrypted_done)
+                }
+            }
         }
     }
     /** Every pinned item with an up and a down button. In a folder view only that folder's pinned items are listed and moved. */
@@ -1246,6 +1273,17 @@ class MainActivity:Activity() {
             operationIssue=""
             val text=result.text
             if(text==null || client.expired(result.expiry)){if(pageKind=="preview")closePage();notifyUser(R.string.entry_gone);return@getText}
+            if(result.encrypted) {
+                ClipPasswordDialogs.unlock(this,text,result.passwordReminder,done={ plain ->
+                    if(!visible || isFinishing || isDestroyed || token!=navigation)return@unlock
+                    showPreview(id,result,plain)
+                })
+                return@getText
+            }
+            showPreview(id,result,text)
+        }
+    }
+    private fun showPreview(id:Long,result:DaemonClient.TextResult,text:String) {
             val restoreScroll=if(previewId==id)previewScroll else -1
             previewId=id;previewScroll=-1
             previewExpiry=result.expiry
@@ -1270,7 +1308,7 @@ class MainActivity:Activity() {
                 val firstMatch=if(query.isEmpty())-1 else text.indexOf(query,ignoreCase=true)
                 val full=ui.text(SearchMark.of(ui,text,query),17f).apply {
                     tag="preview-text";setTextIsSelectable(true);isSaveEnabled=false
-                    ClipboardPayload.protectSelection(this,client,id){notifyUser(R.string.entry_gone);refresh()}
+                    if(!result.encrypted)ClipboardPayload.protectSelection(this,client,id){notifyUser(R.string.entry_gone);refresh()}
                 }
                 content.addView(full)
                 full.post {
@@ -1307,7 +1345,9 @@ class MainActivity:Activity() {
                         content.addView(partsLabel,at);content.addView(partsView,at+1,place.apply { bottomMargin=ui.dp(12) })
                     } else { footer.addView(partsLabel,LinearLayout.LayoutParams(-2,-2).apply { topMargin=ui.dp(10) });footer.addView(partsView,place) }
                 }
-                val copyButton=ui.button(s(if(settings.returnAfterCopy)R.string.copy_return else R.string.copy),primary=true){copyEntry(id)}
+                val copyButton=ui.button(s(if(settings.returnAfterCopy)R.string.copy_return else R.string.copy),primary=true){
+                    if(result.encrypted)copyDecrypted(id,text,result.sensitive) else copyEntry(id)
+                }
                 val tools=LinearLayout(this).apply { setPadding(0,ui.dp(8),0,0);gravity=Gravity.CENTER_VERTICAL }
                 // On a short window Copy and the tools share one row, where it leaves each tool the 56 dp it has in a full row on a
                 // narrow phone. In a window that is also narrow, as in split screen, Copy keeps its own row.
@@ -1320,7 +1360,7 @@ class MainActivity:Activity() {
                 if(oneRow)tools.addView(copyButton,LinearLayout.LayoutParams(-2,-2).apply { marginEnd=ui.dp(8) }) else footer.addView(copyButton)
                 fun tool(icon:Int,label:Int,enabled:Boolean,danger:Boolean=false,action:()->Unit)=tools.addView(ui.tool(icon,s(label),enabled,danger,action),LinearLayout.LayoutParams(0,-2,1f))
                 val connected=client.connected()
-                if(!result.sensitive) {
+                if(!result.sensitive && !result.encrypted) {
                     tool(R.drawable.ic_edit,R.string.edit,connected) {
                         openEditor(EntryEditor.Draft(id,text,result.title,result.folder,result.pinned),at=editStart(full,findScroll(page),firstMatch,query.length))
                     }
@@ -1335,7 +1375,6 @@ class MainActivity:Activity() {
                 footer.addView(tools,LinearLayout.LayoutParams(-1,-2))
                 if(!connected)footer.addView(ui.text(s(R.string.connect_mutation),13f,true))
             })
-        }
     }
     /**
      * Where Edit puts the cursor, as a start and an end, coming from the page of a text: the passage the person selected

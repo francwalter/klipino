@@ -355,11 +355,20 @@ class PickerActivity:Activity() {
         // Also once a pick is on its way out: a second tap in the same moment must not copy another row.
         if(picking || isFinishing)return
         // A complete preview is the whole text: no second read. Sensitive rows are never complete.
-        if(row.complete && !row.sensitive)return deliver(row.preview,false,row.expiry)
+        if(row.complete && !row.sensitive && !row.encrypted)return deliver(row.preview,false,row.expiry)
         picking=true
         client.getText(row.id) { result ->
-            picking=false
-            if(!isDestroyed && !isFinishing)deliver(result.text,result.sensitive,result.expiry,result.issue)
+            if(isDestroyed || isFinishing)return@getText
+            val text=result.text
+            if(result.encrypted && text!=null && !client.expired(result.expiry)) {
+                ClipPasswordDialogs.unlock(this,text,result.passwordReminder,done={ plain ->
+                    picking=false
+                    if(!isDestroyed && !isFinishing)deliver(plain,result.sensitive,result.expiry,result.issue)
+                },cancelled={ picking=false })
+            } else {
+                picking=false
+                deliver(text,result.sensitive,result.expiry,result.issue)
+            }
         }
     }
     private fun deliver(text:String?,sensitive:Boolean,expiry:Expiry?,issue:String="") {

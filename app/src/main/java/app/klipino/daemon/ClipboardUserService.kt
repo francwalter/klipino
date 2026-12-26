@@ -2,6 +2,7 @@ package app.klipino.daemon
 
 import android.content.Context
 import android.os.*
+import app.klipino.R
 import android.os.Process
 import app.klipino.core.*
 import app.klipino.BuildConfig
@@ -13,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Shizuku creates this Binder in a distinct shell-UID process, not an Android Service. */
 class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
+    private val appContext=context.applicationContext
     private val ownerUid = context.applicationInfo.uid
     private val ownerStop=OwnerStopGuard(context,ownerUid)
     private val userId = ownerUid / 100000
@@ -419,10 +421,13 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
         return bundle.apply {
             putBoolean("ok",true);putLong("generation",revision);putInt("total",entries.size)
             putLongArray("ids",LongArray(page.size) { page[it].id });putLongArray("times",LongArray(page.size) { page[it].timestamp })
-            putStringArray("previews",Array(page.size) { listPreview(page[it].text,query,page[it].sensitive,shown) })
+            putStringArray("previews",Array(page.size) {
+                if(page[it].encrypted)appContext.getString(R.string.clip_encrypted) else listPreview(page[it].text,query,page[it].sensitive,shown)
+            })
             // Short texts travel whole, so copying them needs no second call.
-            putBooleanArray("complete",BooleanArray(page.size) { !page[it].sensitive && page[it].text.length<=PREVIEW_LENGTH })
+            putBooleanArray("complete",BooleanArray(page.size) { !page[it].sensitive && !page[it].encrypted && page[it].text.length<=PREVIEW_LENGTH })
             putBooleanArray("pinned",BooleanArray(page.size) { page[it].pinned })
+            putBooleanArray("encrypted",BooleanArray(page.size) { page[it].encrypted })
             putStringArray("titles",Array(page.size) { page[it].title })
             putStringArray("entryFolders",Array(page.size) { page[it].folder })
             putBooleanArray("sensitive",BooleanArray(page.size) { page[it].sensitive })
@@ -476,6 +481,7 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             Bundle().apply {
                 putBoolean("ok",true);putString("text",entry?.text);putBoolean("sensitive",entry?.sensitive?:false)
                 putBoolean("pinned",entry?.pinned?:false);putString("title",entry?.title);putString("folder",entry?.folder)
+                putBoolean("encrypted",entry?.encrypted?:false);putString("passwordReminder",entry?.passwordReminder)
                 putInt("expiryBoot",entry?.expiry?.boot?:-1);putLong("expiryTime",entry?.expiry?.elapsed?:0)
             }
         }
@@ -514,6 +520,9 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     } }
     override fun editEntry(id:Long,text:String,title:String?):Bundle { requireOwner();return serial {
         if(!repo().edit(id,text,title,updateTitle=true)) failure("ENTRY_MISSING") else { notifyChanged();statusInternal() }
+    } }
+    override fun encryptEntry(id:Long,ciphertext:String,reminder:String?):Bundle { requireOwner();return serial {
+        if(!repo().encryptEntry(id,ciphertext,reminder))failure("ENTRY_MISSING") else { notifyChanged();statusInternal() }
     } }
     override fun addNote(text:String,title:String?,folder:String?,pinned:Boolean):Bundle { requireOwner();return serial {
         // Shared text gets the same cleanup as copies; typed notes are kept exactly.

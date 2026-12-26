@@ -430,6 +430,14 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
             if(text==null || client.expired(result.expiry)) {
                 copyFailure=false;failureId=-1;failureExpiry=null;nextNotice=R.string.quick_missing;refresh();return@getText
             }
+            if(result.encrypted) {
+                copying=true
+                ClipPasswordDialogs.unlock(context,text,result.passwordReminder,done={ plain ->
+                    copying=false
+                    if(!closed && request==token && isShowing)writeCopy(id,result.copy(text=plain,encrypted=false,passwordReminder=null))
+                },cancelled={ copying=false })
+                return@getText
+            }
             writeCopy(id,result)
         }
     }
@@ -460,15 +468,22 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
                 if(closed || !copyFailure || failureId!=id)return@getText
                 val text=result.text
                 if(text==null || client.expired(result.expiry)) { copyFailure=false;rows.removeAllViews();refresh();return@getText }
-                failureExpiry=result.expiry;scheduleExpiry();rows.removeAllViews()
-                rows.addView(label(text,16f,announce=false).apply {
-                    setTextIsSelectable(true);isSaveEnabled=false
-                    ClipboardPayload.protectSelection(this,client,id){copyFailure=false;rows.removeAllViews();refresh()}
-                })
-                action(R.string.port_retry){copy(id)}
-                action(R.string.back){showCopyFailure(id,result.expiry)}
+                if(result.encrypted) {
+                    ClipPasswordDialogs.unlock(context,text,result.passwordReminder,done={ plain ->
+                        if(!closed && copyFailure && failureId==id)showCopyFailureText(id,result,plain)
+                    })
+                } else showCopyFailureText(id,result,text)
             }
         }
         action(R.string.cancel){copyFailure=false;failureId=-1;failureExpiry=null;refresh()}
+    }
+    private fun showCopyFailureText(id:Long,result:DaemonClient.TextResult,text:String) {
+        failureExpiry=result.expiry;scheduleExpiry();rows.removeAllViews()
+        rows.addView(label(text,16f,announce=false).apply {
+            setTextIsSelectable(true);isSaveEnabled=false
+            if(!result.encrypted)ClipboardPayload.protectSelection(this,client,id){copyFailure=false;rows.removeAllViews();refresh()}
+        })
+        action(R.string.port_retry){copy(id)}
+        action(R.string.back){showCopyFailure(id,result.expiry)}
     }
 }

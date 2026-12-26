@@ -9,7 +9,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReleaseDataTest {
-    @Test fun legacyVersionsDecodeAndVersionThreeRoundTrips() {
+    @Test fun legacyVersionsDecodeAndVersionFiveRoundTrips() {
         // Versions 1 and 2 stored no sensitive choices and keep the timer they always had, also now that a new history starts without it.
         val snapshot=Snapshot(42,100,4,true,listOf(Entry(3,12,"مرحبا 🌿\nnotes"),Entry(1,0,"old text")),autoDeleteSensitive=true)
         val stream=ByteArrayOutputStream()
@@ -27,8 +27,15 @@ class ReleaseDataTest {
         val versionTwoBody=body.copyOfRange(0,29)+byteArrayOf(0)+body.copyOfRange(29,body.size)
         java.nio.ByteBuffer.wrap(versionTwoBody).putInt(4,2)
         assertEquals(snapshot,SnapshotCodec.decode(versionTwoBody+MessageDigest.getInstance("SHA-256").digest(versionTwoBody)))
-        assertEquals(4,java.nio.ByteBuffer.wrap(SnapshotCodec.encode(snapshot)).getInt(4))
+        assertEquals(5,java.nio.ByteBuffer.wrap(SnapshotCodec.encode(snapshot)).getInt(4))
         assertEquals(snapshot,SnapshotCodec.decode(SnapshotCodec.encode(snapshot)))
+    }
+    @Test fun encryptedEntriesAndRemindersRoundTrip() {
+        val secret=ClipCipher.encrypt("private body","individual password".toCharArray())
+        val entry=Entry(1,10,secret,title="Visible title",encrypted=true,passwordReminder="a phrase")
+        val snapshot=Snapshot(1,nextId=2,entries=listOf(entry))
+        assertEquals(snapshot,SnapshotCodec.decode(SnapshotCodec.encode(snapshot)))
+        assertEquals("private body",ClipCipher.decrypt(entry.text,"individual password".toCharArray()))
     }
     @Test fun maximumHistorySurvivesRoundTrip() {
         val entries=(500L downTo 1L).map { Entry(it,it,"x".repeat(MAX_TEXT_BYTES)) }

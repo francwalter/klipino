@@ -201,7 +201,7 @@ class HistoryWidget : AppWidgetProvider() {
                 var offset = 0; var pages = 0
                 while (items.size < MAX_ROWS && pages++ < MAX_PAGES) {
                     val read = daemon.livePage(pinnedOnly, offset, PAGE,lockedFolders) ?: return null
-                    read.rows.filter { !it.sensitive && (pinnedOnly || shows == "recent" || !it.pinned) }
+                    read.rows.filter { !it.sensitive && !it.encrypted && (pinnedOnly || shows == "recent" || !it.pinned) }
                         .forEach { items += Item(it.id, it.time, it.preview, it.title, it.pinned, it.complete, it.pinned || it.folder != null,it.folder) }
                     offset += read.rows.size
                     if (read.rows.size < PAGE || offset >= read.total) break
@@ -223,7 +223,7 @@ class HistoryWidget : AppWidgetProvider() {
                 val history = PrivateHistory.readOffline(context)
                 // Read for the widget alone, the whole history is let go at once; a screen of the app that is open keeps it.
                 if ((context.applicationContext as? ClipApplication)?.screens == 0) PrivateHistory.release()
-                val items = history.entries.asSequence().filter { !it.sensitive && (shows != "pinned" || it.pinned) &&
+                val items = history.entries.asSequence().filter { !it.sensitive && !it.encrypted && (shows != "pinned" || it.pinned) &&
                     it.folder?.let { folder -> locked.none { it.equals(folder,ignoreCase=true) } } != false }
                     // The saved order, which is the order of the app's own list and holds an arrangement made by hand.
                     .sortedWith(compareByDescending<Entry> { shows != "recent" && it.pinned })
@@ -244,11 +244,11 @@ class HistoryWidget : AppWidgetProvider() {
             val daemon = daemon(context)
             if (daemon?.connected() == true) daemon.liveText(id)?.let {
                 trace("copy from the recorder", started)
-                return if (it.sensitive || FolderLock.isConfigured(context,it.folder)) null else it.text?.let { text -> text to it.title }
+                return if (it.sensitive || it.encrypted || FolderLock.isConfigured(context,it.folder)) null else it.text?.let { text -> text to it.title }
             }
             kept?.takeIf { it.files == files(context) }?.items?.firstOrNull { it.id == id && it.complete && !FolderLock.isConfigured(context,it.folder) }
                 ?.let { trace("copy from the last read", started); return it.text to it.title }
-            return PrivateHistory.readOffline(context).entries.firstOrNull { it.id == id && !it.sensitive && !FolderLock.isConfigured(context,it.folder) }?.let { it.text to it.title }.also {
+            return PrivateHistory.readOffline(context).entries.firstOrNull { it.id == id && !it.sensitive && !it.encrypted && !FolderLock.isConfigured(context,it.folder) }?.let { it.text to it.title }.also {
                 if ((context.applicationContext as? ClipApplication)?.screens == 0) PrivateHistory.release()
                 trace("copy from the file", started)
             }

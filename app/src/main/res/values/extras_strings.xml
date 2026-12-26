@@ -46,4 +46,18 @@
     <string name="qr_hint">Point another device’s camera at this code to get the text.</string>
     <string name="qr_too_long">This text is too long for a QR code.</string>
     <string name="qr_description">QR code of this text</string>
+    <string name="clip_encrypted">Encrypted</string>
+    <string name="clip_encrypt">Encrypt clip</string>
+    <string name="clip_encrypt_title">Encrypt clip</string>
+    <string name="clip_password">Password</string>
+    <string name="clip_confirm_password">Enter the password again</string>
+    <string name="clip_reminder_optional">Password reminder (optional)</string>
+    <string name="clip_password_mismatch">The passwords do not match.</string>
+    <string name="clip_unlock_title">Unlock encrypted clip</string>
+    <string name="clip_wrong_password">Wrong password</string>
+    <string name="clip_password_reminder">Password reminder: %1$s</string>
+    <string name="clip_encrypt_failed">Could not encrypt this clip.</string>
+    <string name="clip_encrypted_done">Clip encrypted.</string>
+    <string name="clip_decrypt_failed">Could not decrypt this clip.</string>
+    <string name="clip_selection_locked">Encrypted clips can only be unlocked one at a time.</string>
 </resources>

@@ -67,6 +67,26 @@ class BackupContentsTest {
         assertFalse(json.contains("settings") || json.contains("sensitive") || json.contains("expires"))
     }
 
+    @Test fun encryptedClipsAndRemindersSurvivePasswordProtectedBackups() {
+        val encrypted=ExportEntry(ClipCipher.encrypt("private body","clip password".toCharArray()),wall,false,
+            title="Visible title",encrypted=true,passwordReminder="a phrase")
+        val bytes=encrypt(listOf(encrypted))
+        assertEquals(5,bytes[4].toInt())
+        BackupCodec.open(ByteArrayInputStream(bytes),password).use { opened ->
+            assertEquals(listOf(encrypted),opened.entries)
+        }
+        val withImage=encrypt(listOf(encrypted),listOf(image(9,12)))
+        assertEquals(6,withImage[4].toInt())
+        BackupCodec.open(ByteArrayInputStream(withImage),password).use { opened ->
+            assertEquals(listOf(encrypted),opened.entries)
+            assertEquals(1,opened.imageCount)
+        }
+        val restored=HistoryExport.importItems(listOf(encrypted),wall).single()
+        assertTrue(restored.encrypted)
+        assertEquals("a phrase",restored.passwordReminder)
+        assertEquals("private body",ClipCipher.decrypt(restored.text,"clip password".toCharArray()))
+    }
+
     @Test fun backupsBeforeSettingsOpenWithoutThem() {
         // Older files have no settings: a restore then leaves every setting as it is.
         val old = ByteArrayOutputStream().also { BackupCodec.encrypt(entries.filterNot { it.sensitive }, password, it, wall, iterations = 10_000) }.toByteArray()

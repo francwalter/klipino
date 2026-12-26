@@ -13,6 +13,10 @@ const val UNLIMITED = Int.MAX_VALUE
 /** The choices offered in Settings, smallest first. A previously saved custom value stays valid. */
 val LIMIT_CHOICES = listOf(50, 100, 250, 500, 1_000, 5_000, 10_000, UNLIMITED)
 const val MAX_TEXT_BYTES = 65_536
+const val MAX_ENCRYPTED_TEXT_BYTES = 100_000
+const val MAX_CLIP_PASSWORD_LENGTH = 32
+const val MAX_CLIP_REMINDER_LENGTH = 200
+const val MAX_CLIP_REMINDER_BYTES = MAX_CLIP_REMINDER_LENGTH * 4
 /** Images taken from one copy; a copy of more keeps the first ones. */
 const val MAX_COPIED_IMAGES = 10
 /**
@@ -69,7 +73,8 @@ fun inFolder(entry: Entry, folder: String?) = folder == null || entry.folder.equ
 
 data class Entry(val id: Long, val timestamp: Long, val text: String,
     val sensitive: Boolean = false, val expiry: Expiry? = null, val pinned: Boolean = false,
-    val title: String? = null, val folder: String? = null) {
+    val title: String? = null, val folder: String? = null, val encrypted: Boolean = false,
+    val passwordReminder: String? = null) {
     /** Encoded record size in a snapshot, computed once per Entry. Not part of equality. */
     val encodedSize: Int
     /** Estimated heap this entry takes while it is loaded: the object, its list place and its strings. Not part of equality. */
@@ -78,9 +83,16 @@ data class Entry(val id: Long, val timestamp: Long, val text: String,
     val storable: Boolean
     init {
         val textBytes = utf8Length(text); val titleBytes = title?.let(::utf8Length); val folderBytes = folder?.let(::utf8Length)
-        encodedSize = 21 + textBytes + (if (expiry == null) 0 else 12) + (titleBytes?.let { 2 + it } ?: 0) + (folderBytes?.let { 2 + it } ?: 0)
-        heapSize = 64 + heapBytes(text, textBytes) + (title?.let { heapBytes(it, titleBytes!!) } ?: 0) + (folder?.let { heapBytes(it, folderBytes!!) } ?: 0)
-        storable = wellFormed(text, textBytes) && (title == null || wellFormed(title, titleBytes!!)) && (folder == null || wellFormed(folder, folderBytes!!))
+        val reminderBytes = passwordReminder?.let(::utf8Length)
+        encodedSize = 21 + textBytes + (if (expiry == null) 0 else 12) + (titleBytes?.let { 2 + it } ?: 0) +
+            (folderBytes?.let { 2 + it } ?: 0) + (reminderBytes?.let { 2 + it } ?: 0)
+        heapSize = 64 + heapBytes(text, textBytes) + (title?.let { heapBytes(it, titleBytes!!) } ?: 0) +
+            (folder?.let { heapBytes(it, folderBytes!!) } ?: 0) + (passwordReminder?.let { heapBytes(it, reminderBytes!!) } ?: 0)
+        storable = textBytes <= (if (encrypted) MAX_ENCRYPTED_TEXT_BYTES else MAX_TEXT_BYTES) && wellFormed(text, textBytes) &&
+            (!encrypted || ClipCipher.isEncryptedPayload(text)) &&
+            (passwordReminder == null || (encrypted && passwordReminder.length <= MAX_CLIP_REMINDER_LENGTH &&
+                utf8Length(passwordReminder) <= MAX_CLIP_REMINDER_BYTES && wellFormed(passwordReminder, reminderBytes!!))) &&
+            (title == null || wellFormed(title, titleBytes!!)) && (folder == null || wellFormed(folder, folderBytes!!))
     }
     /**
      * Pins and folders are exempt from count, age and storage limits, including on restore.

@@ -78,9 +78,9 @@ class Backups(
         client.readAll { snapshot,_ -> if(snapshot==null)notify(s(R.string.history_read_failed)) else callback(snapshot) }
     }
     /** [entries] as a file holds them, sensitive deadlines in wall time. */
-    private fun exported(entries:List<Entry>):List<ExportEntry> {
+    private fun exported(entries:List<Entry>,includeEncrypted:Boolean=false):List<ExportEntry> {
         val now=clock.now();val wall=System.currentTimeMillis()
-        return entries.map { HistoryExport.exported(it,now,wall) }
+        return entries.filter { includeEncrypted || !it.encrypted }.map { HistoryExport.exported(it,now,wall) }
     }
     private fun create(name:String,mime:String) {
         try {
@@ -95,7 +95,7 @@ class Backups(
     fun export(format:HistoryExport.Format,only:Collection<Long>?=null) = history { snapshot ->
         val locked=FolderLock.configuredFolders(activity)
         val scope=HistoryExport.inScope(snapshot.entries,only,sensitive=true).filterNot { entry ->
-            entry.folder?.let { folder -> locked.any { it.equals(folder,ignoreCase=true) } }==true
+            entry.encrypted || entry.folder?.let { folder -> locked.any { it.equals(folder,ignoreCase=true) } }==true
         }
         val sensitive=scope.count { it.sensitive }
         if(scope.isEmpty()) { notify(s(R.string.export_nothing));return@history }
@@ -154,7 +154,7 @@ class Backups(
         history { snapshot ->
             val chosen=HistoryExport.inScope(snapshot.entries,only,withSensitive)
             if(chosen.isEmpty() && !(only==null && AutoBackup.images(app).isNotEmpty())) { secret.fill('\u0000');notify(s(R.string.export_nothing));return@history }
-            val list=exported(chosen)
+            val list=exported(chosen,includeEncrypted=true)
             val now=System.currentTimeMillis()
             pendingFailure={ secret.fill('\u0000') };pendingEncrypts=true
             // The images are listed when the file is written, not before the file picker: one copied again meanwhile has a new name.

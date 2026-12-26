@@ -28,7 +28,8 @@ import java.util.Locale
  * or title, but can have a folder. [expires] is the wall time its auto-delete deadline falls on, 0 for none.
  */
 data class ExportEntry(val text: String, val timestamp: Long, val pinned: Boolean, val title: String? = null, val folder: String? = null,
-                       val sensitive: Boolean = false, val expires: Long = 0)
+                       val sensitive: Boolean = false, val expires: Long = 0, val encrypted: Boolean = false,
+                       val passwordReminder: String? = null)
 
 class BackupException(val reason: String) : IOException(reason)
 
@@ -100,6 +101,10 @@ object HistoryExport {
                     e.title?.let { w.write(",\"title\":"); w.jsonString(it) }
                     e.folder?.let { w.write(",\"folder\":"); w.jsonString(it) }
                     if (e.sensitive) { w.write(",\"sensitive\":true"); if (e.expires > 0) w.write(",\"expires\":${e.expires}") }
+                    if (e.encrypted) {
+                        w.write(",\"encrypted\":true")
+                        e.passwordReminder?.let { w.write(",\"password_reminder\":"); w.jsonString(it) }
+                    }
                     w.write("}")
                 }
                 w.write("\n]")
@@ -194,7 +199,8 @@ object HistoryExport {
      * another phone or after a restart; the file gets the wall time it falls on, [wall] being now. One set in another boot has passed.
      */
     fun exported(entry: Entry, now: HistoryTime, wall: Long) = ExportEntry(entry.text, entry.timestamp, entry.pinned, entry.title, entry.folder,
-        entry.sensitive, entry.expiry?.let { if (it.boot == now.boot && now.boot >= 0) (wall + it.elapsed - now.elapsed).coerceAtLeast(1) else 1 } ?: 0)
+        entry.sensitive, entry.expiry?.let { if (it.boot == now.boot && now.boot >= 0) (wall + it.elapsed - now.elapsed).coerceAtLeast(1) else 1 } ?: 0,
+        entry.encrypted, entry.passwordReminder)
 
     /**
      * What a restore of [list] hands to history, [now] being the wall time. Entries without a known time count as added now,
@@ -205,7 +211,8 @@ object HistoryExport {
         val behind = (exportedAt - now).coerceAtLeast(0)
         return list.mapIndexed { index, it ->
             ImportItem(it.text, if (it.timestamp > 0) it.timestamp else (now - index).coerceAtLeast(1), it.pinned, it.title, it.folder,
-                it.sensitive, if (it.sensitive && it.expires > 0) (it.expires - behind).coerceAtLeast(1) else 0)
+                it.sensitive, if (it.sensitive && it.expires > 0) (it.expires - behind).coerceAtLeast(1) else 0,
+                it.encrypted, it.passwordReminder)
         }
     }
 
@@ -546,11 +553,15 @@ object HistoryExport {
             var folder: String? = null
             var sensitive = false
             var expires = 0L
+            var encrypted = false
+            var reminder: String? = null
             obj { key ->
                 when (key) {
                     "text" -> text = string(maxTextBytes)
                     "sensitive" -> sensitive = bool()
                     "expires" -> expires = long()
+                    "encrypted" -> encrypted = bool()
+                    "password_reminder" -> reminder = optionalString()
                     "time" -> time = long()
                     "pinned" -> pinned = bool()
                     "title" -> title = optionalString()
@@ -559,12 +570,18 @@ object HistoryExport {
                 }
             }
             val value = text ?: fail()
+            val passwordReminder = reminder
             if (value.isEmpty() || time < 0) fail()
-            if (value.toByteArray(Charsets.UTF_8).size > maxTextBytes) throw BackupException("TOO_LARGE")
-            if (!wellFormed(value, maxTextBytes)) fail()
+            val textBytes = utf8Length(value)
+            val textLimit = if(encrypted)MAX_ENCRYPTED_TEXT_BYTES else MAX_TEXT_BYTES
+            if (textBytes > minOf(maxTextBytes,textLimit)) throw BackupException("TOO_LARGE")
+            if (!wellFormed(value, textBytes) || encrypted && !ClipCipher.isEncryptedPayload(value) ||
+                !encrypted && passwordReminder != null || passwordReminder != null &&
+                (passwordReminder.length > MAX_CLIP_REMINDER_LENGTH || utf8Length(passwordReminder) > MAX_CLIP_REMINDER_BYTES)) fail()
             // Sensitive text is never pinned or labelled, as in history.
-            return if (sensitive) ExportEntry(value, time, false, folder = clean(folder, MAX_FOLDER_CHARS), sensitive = true, expires = expires.coerceAtLeast(0))
-                else ExportEntry(value, time, pinned, clean(title, MAX_TITLE_CHARS), clean(folder, MAX_FOLDER_CHARS))
+            return if (sensitive) ExportEntry(value,time,false,folder=clean(folder,MAX_FOLDER_CHARS),sensitive=true,expires=expires.coerceAtLeast(0),
+                encrypted=encrypted,passwordReminder=passwordReminder)
+            else ExportEntry(value,time,pinned,clean(title,MAX_TITLE_CHARS),clean(folder,MAX_FOLDER_CHARS),encrypted=encrypted,passwordReminder=passwordReminder)
         }
 
         private fun fail(): Nothing = throw BackupException("NOT_AN_EXPORT")
