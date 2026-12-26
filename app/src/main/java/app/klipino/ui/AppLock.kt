@@ -61,6 +61,10 @@ object AppLock {
      * sheet is up moves the answer to the newer screen and tells the earlier one "no".
      */
     fun ask(activity:Activity,done:(Boolean)->Unit) {
+        authenticate(activity) { ok -> if(ok)open=true;done(ok) }
+    }
+    /** Uses the phone's prompt without changing the app-wide lock state. */
+    fun authenticate(activity:Activity,done:(Boolean)->Unit) {
         val earlier=listener;listener=done
         earlier?.invoke(false)
         if(asking==null)show(activity,true)
@@ -71,7 +75,7 @@ object AppLock {
         fun finish(ok:Boolean) {
             if(asking!==signal)return
             asking=null
-            if(ok)open=true else endedAt=SystemClock.elapsedRealtime()
+            if(!ok)endedAt=SystemClock.elapsedRealtime()
             val told=listener;listener=null;told?.invoke(ok)
         }
         /** Asks again once the closed sheet has given the screen its focus back; gives up if that does not happen. */

@@ -52,7 +52,8 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     private val queueDrops = AtomicLong(0)
     private val probe = ProbeTracker()
     @Volatile private var storageVerified = false
-    private class Matches(val revision:Long,val query:String,val pinnedOnly:Boolean,val folder:String?,val entries:List<Entry>,val noSensitive:Boolean)
+    private class Matches(val revision:Long,val query:String,val pinnedOnly:Boolean,val folder:String?,val entries:List<Entry>,val noSensitive:Boolean,
+                          val excludedFolders:Set<String>)
     @Volatile private var matches:Matches?=null
     private class Counts(val revision:Long,val total:Int,val pinned:Int,val folders:Array<String>,val newest:Long,
         val oldestUnprotected:Long,val bytes:Long,val protectedCount:Int,val protectedBytes:Long)
@@ -397,17 +398,21 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     override fun status():Bundle { requireOwner(); return read { statusInternal() } }
     /** Lock-free read of the published snapshot; never queued behind a save. */
     private fun read(action:()->Bundle):Bundle = try { action() } catch(t:Throwable) { failure(safeIssue(t)) }
-    private fun matching(repo:HistoryRepository,query:String,pinnedOnly:Boolean,folder:String?,noSensitive:Boolean):Pair<Long,List<Entry>> {
+    private fun matching(repo:HistoryRepository,query:String,pinnedOnly:Boolean,folder:String?,noSensitive:Boolean,
+                         excludedFolders:Set<String>):Pair<Long,List<Entry>> {
         // Revision first: the snapshot read after it is the same or newer, never older.
         val revision=repo.revision
-        matches?.takeIf { it.revision==revision && it.query==query && it.pinnedOnly==pinnedOnly && it.folder==folder && it.noSensitive==noSensitive }?.let { return revision to it.entries }
-        val found=timed("search") { repo.search(query,pinnedOnly,folder,noSensitive) }
-        matches=Matches(revision,query,pinnedOnly,folder,found,noSensitive)
+        matches?.takeIf { it.revision==revision && it.query==query && it.pinnedOnly==pinnedOnly && it.folder==folder &&
+            it.noSensitive==noSensitive && it.excludedFolders==excludedFolders }?.let { return revision to it.entries }
+        val found=timed("search") { repo.search(query,pinnedOnly,folder,noSensitive,excludedFolders) }
+        matches=Matches(revision,query,pinnedOnly,folder,found,noSensitive,excludedFolders)
         return revision to found
     }
-    private fun pageInto(bundle:Bundle,query:String,offset:Int,count:Int,flags:Int,folder:String?=null):Bundle {
+    private fun pageInto(bundle:Bundle,query:String,offset:Int,count:Int,flags:Int,folder:String?=null,
+                         excludedFolders:Set<String> = emptySet()):Bundle {
         require(query.length<=512 && offset>=0 && count in 1..200 && flags and VIEW_FLAGS.inv()==0 && (folder?.length?:0)<=MAX_FOLDER_LENGTH) { "INVALID_PAGE_REQUEST" }
-        val (revision,entries)=matching(repo(),query,flags and VIEW_PINNED!=0,folder,flags and VIEW_NO_SENSITIVE!=0)
+        require(excludedFolders.size<=100 && excludedFolders.all { it.length<=MAX_FOLDER_LENGTH }) { "INVALID_PAGE_REQUEST" }
+        val (revision,entries)=matching(repo(),query,flags and VIEW_PINNED!=0,folder,flags and VIEW_NO_SENSITIVE!=0,excludedFolders)
         val page=if(offset>=entries.size)emptyList() else entries.subList(offset,minOf(entries.size,offset+count))
         // Sensitive text travels only to a list that asked to show it; the widget never asks.
         val shown=flags and VIEW_SENSITIVE_TEXT!=0
@@ -425,6 +430,16 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             putLongArray("expiryTimes",LongArray(page.size) { page[it].expiry?.elapsed?:0 })
         }
     }
+    private fun excludeStatus(status:Bundle,excludedFolders:Set<String>) {
+        if(excludedFolders.isEmpty())return
+        val hidden=repo().search("").filter { entry ->
+            entry.folder?.let { folder -> excludedFolders.any { it.equals(folder,ignoreCase=true) } }==true
+        }
+        status.putInt("count",(status.getInt("count")-hidden.size).coerceAtLeast(0))
+        status.putInt("pinnedCount",(status.getInt("pinnedCount")-hidden.count { it.pinned }).coerceAtLeast(0))
+        status.putInt("protectedCount",(status.getInt("protectedCount")-hidden.count { it.isProtected }).coerceAtLeast(0))
+        status.putLong("protectedBytes",(status.getLong("protectedBytes")-hidden.filter { it.isProtected }.sumOf { it.encodedSize.toLong() }).coerceAtLeast(0L))
+    }
     override fun page(query:String,offset:Int,count:Int):Bundle {
         requireOwner()
         return read { pageInto(Bundle(),query,offset,count,0) }
@@ -436,6 +451,15 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             val status=statusInternal()
             if(repository==null)status.apply { putBoolean("ok",false);putString("issue","STORAGE_NOT_CONNECTED") }
             else pageInto(status,query,offset,count,flags,folder)
+        }
+    }
+    override fun viewExcluding(query:String,offset:Int,count:Int,flags:Int,folder:String?,excludedFolders:Array<String>):Bundle {
+        requireOwner()
+        return read {
+            val excluded=excludedFolders.toSet()
+            val status=statusInternal()
+            if(repository==null)status.apply { putBoolean("ok",false);putString("issue","STORAGE_NOT_CONNECTED") }
+            else { excludeStatus(status,excluded);pageInto(status,query,offset,count,flags,folder,excluded) }
         }
     }
     override fun locate(id:Long):Bundle { requireOwner();return read {

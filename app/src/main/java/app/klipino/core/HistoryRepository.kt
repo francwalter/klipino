@@ -714,15 +714,18 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
         return RestoredSettings(if (keptDuplicates) kept + HistorySettings.KEPT_DUPLICATES else kept,
             keptLimit, keptAge, keptStorage, keptSkipOff, keptAutoDeleteOff)
     }
-    /** Search matches text and title; [folder] filters by label when non-null. A search that is not empty leaves sensitive entries out when [noSensitive] is set. */
-    fun search(query: String, pinnedOnly: Boolean = false, folder: String? = null, noSensitive: Boolean = false): List<Entry> {
+    /** Search matches text and title; [folder] filters by label when non-null. [excludedFolders] is applied before paging. */
+    fun search(query: String, pinnedOnly: Boolean = false, folder: String? = null, noSensitive: Boolean = false,
+               excludedFolders: Set<String> = emptySet()): List<Entry> {
         val now = clock.now()
         val entries = state.entries
-        if (query.isEmpty() && !pinnedOnly && folder == null && entries.none { it.expiry != null }) return entries
+        if (query.isEmpty() && !pinnedOnly && folder == null && entries.none { it.expiry != null } && excludedFolders.isEmpty()) return entries
         val wanted = TextQuery(query)
         val matches = { entry: Entry ->
             !entry.expired(now) && (!pinnedOnly || entry.pinned) && inFolder(entry, folder) &&
-                (query.isEmpty() || !(noSensitive && entry.sensitive) && (wanted.inside(entry.text) || entry.title?.let(wanted::inside) == true))
+                entry.folder?.let { name -> excludedFolders.none { it.equals(name, ignoreCase = true) } } != false &&
+                (query.isEmpty() || !(noSensitive && entry.sensitive) &&
+                    (wanted.inside(entry.text) || entry.title?.let(wanted::inside) == true))
         }
         // Reading through a long history for a word is shared between the processor's cores; the order of the list is kept.
         return if (query.isEmpty() || entries.size < 2_000) entries.filter(matches)

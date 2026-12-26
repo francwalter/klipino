@@ -93,7 +93,10 @@ class Backups(
      * time, starting off; with no sensitive entry in scope there is nothing to ask.
      */
     fun export(format:HistoryExport.Format,only:Collection<Long>?=null) = history { snapshot ->
-        val scope=HistoryExport.inScope(snapshot.entries,only,sensitive=true)
+        val locked=FolderLock.configuredFolders(activity)
+        val scope=HistoryExport.inScope(snapshot.entries,only,sensitive=true).filterNot { entry ->
+            entry.folder?.let { folder -> locked.any { it.equals(folder,ignoreCase=true) } }==true
+        }
         val sensitive=scope.count { it.sensitive }
         if(scope.isEmpty()) { notify(s(R.string.export_nothing));return@history }
         fun go(include:Boolean) {
@@ -157,8 +160,14 @@ class Backups(
             // The images are listed when the file is written, not before the file picker: one copied again meanwhile has a new name.
             pendingWrite={ out -> try {
                 val folders=list.mapNotNull { it.folder }
+                val lockedSelected=if(only==null)emptySet() else FolderLock.configuredFolders(app)
+                    .filterTo(LinkedHashSet()) { folder -> chosen.any { it.folder.equals(folder,ignoreCase=true) } }
+                val selectedLockSettings=if(lockedSelected.isEmpty())null else BackupSettings(app=mapOf(
+                    "folder_lock_enabled" to true,
+                    "folder_lock_folders" to FolderLockPrefs.encode(lockedSelected),
+                    "folder_lock_after" to AppSettings(app).folderLockAfter.toString()))
                 list.size to BackupCodec.encrypt(list,secret,out,now,images=if(only==null)AutoBackup.images(app).map { it.second } else emptyList(),
-                    colors=ChipColorStore(app).forBackup(folders),settings=if(only==null)SettingsBackup.collect(app,snapshot,folders.distinct()) else null)
+                    colors=ChipColorStore(app).forBackup(folders),settings=if(only==null)SettingsBackup.collect(app,snapshot,folders.distinct()) else selectedLockSettings)
             } finally { secret.fill('\u0000') } }
             create(BackupCodec.fileName(now),BackupCodec.MIME)
         }

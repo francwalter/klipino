@@ -111,6 +111,11 @@ class HistoryHome(
         val index=(0 until adapter.count).firstOrNull { adapter.getItemId(it)==anchor.id }
         scrollTo(if(index!=null)index+list.headerViewsCount else anchor.position.coerceIn(0,adapter.count),anchor.top)
     }
+    fun clearRows() {
+        adapter.shownFolder=filter.folder
+        adapter.replace(emptyList(),search.text.toString())
+        chipKey=null
+    }
     /** Whether the list is meant to show its top. Scrolling changes that; a list that is only laid out again keeps it. */
     private var atTop=true
     /**
@@ -326,13 +331,20 @@ class HistoryHome(
         // The chosen folder stays on show while it is empty; written another way, it is the same folder.
         val shownFolders=folderOrder.arrange(folders+listOfNotNull(filter.folder?.takeIf { chosen -> folders.none { it.equals(chosen,ignoreCase=true) } }))
         redraw={ filters(pinned,folders) }
-        val key=listOf(pinned>0 || filter.pinnedOnly,shownFolders,filter,chipColors.signature(shownFolders))
+        val key=listOf(pinned>0 || filter.pinnedOnly,shownFolders,filter,chipColors.signature(shownFolders),FolderLock.signature(ui.activity))
         if(key==chipKey)return
         chipKey=key;chips.removeAllViews()
         chipsWanted=pinned>0 || filter.pinnedOnly || shownFolders.isNotEmpty();showChips()
         if(!chipsWanted)return
         fun add(view:View) { chips.addView(view,LinearLayout.LayoutParams(-2,-2).apply { marginEnd=ui.dp(8) }) }
-        fun pick(next:DaemonClient.Filter) { if(next!=filter) { filter=next;chipKey=null;filters(pinned,folders);filterChanged(next) } }
+        fun pick(next:DaemonClient.Filter) {
+            fun apply() { if(next!=filter) { filter=next;chipKey=null;filters(pinned,folders);filterChanged(next) } }
+            val folder=next.folder
+            if(folder!=null && FolderLock.isLocked(ui.activity,folder)) FolderLock.authorize(ui.activity,folder) {
+                if(it)if(next==filter)filterChanged(next) else apply()
+            }
+            else apply()
+        }
         // The chosen chip is in view as a whole, with the page margin beside it: also after a folder was added, renamed or moved.
         chipScroll.post {
             val chosen=(0 until chips.childCount).map { chips.getChildAt(it) }.firstOrNull { it.isSelected }?:return@post
@@ -343,7 +355,11 @@ class HistoryHome(
         add(chip(s(R.string.filter_all),!filter.pinnedOnly && filter.folder==null,ChipColorStore.ALL) { pick(DaemonClient.Filter()) })
         if(pinned>0 || filter.pinnedOnly)add(chip(s(R.string.filter_pinned),filter.pinnedOnly,ChipColorStore.PINNED) { pick(DaemonClient.Filter(pinnedOnly=true)) })
         val folderChips=shownFolders.map { folder -> chip(folder,filter.folder.equals(folder,ignoreCase=true),ChipColorStore.folder(folder)) { pick(DaemonClient.Filter(folder=folder)) }
-            .apply { folderSpoken(context,folder)?.let { contentDescription=it } }.also { add(it) } }
+            .apply {
+                background=FolderLock.watermark(context,background,folder, currentTextColor)
+                contentDescription=listOfNotNull(folderSpoken(context,folder)?:folder,
+                    R.string.folder_lock_chip_description.takeIf { FolderLock.isConfigured(context,folder) }?.let(context::getString)).joinToString(". ")
+            }.also { add(it) } }
         // A folder chip that is held can be moved to another place among the folders. That order is kept on the phone.
         // Held and let go without a move, it opens its colour, as the other chips do.
         chipReorder.attach(folderChips,shownFolders,{ folder -> chooseColor(ChipColorStore.folder(folder),folder) }) { order -> folderOrder.save(order);chipKey=null;filters(pinned,folders) }

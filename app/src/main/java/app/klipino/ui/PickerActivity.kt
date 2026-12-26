@@ -216,6 +216,11 @@ class PickerActivity:Activity() {
     }
     override fun onStart() {
         super.onStart()
+        if(FolderLock.shown(this)) {
+            shown=emptyList();listed=emptyList();adapter.notifyDataSetChanged()
+            applyFolderPrivacy()
+            load(false)
+        }
         // A picker that was left open comes back locked like every other screen that shows saved text.
         if(built && AppLock.locked(this)) {
             // The content is hidden, not the window: Android makes a window visible again by itself when its screen comes forward.
@@ -225,8 +230,17 @@ class PickerActivity:Activity() {
         AppLock.shown();client.addListener(changed)
     }
     override fun onResume() { super.onResume();if(locked())finish() }
-    override fun onStop() { client.removeListener(changed);AppLock.left(isChangingConfigurations);super.onStop() }
+    override fun onStop() { client.removeListener(changed);AppLock.left(isChangingConfigurations);FolderLock.left(isChangingConfigurations);super.onStop() }
     override fun onDestroy() { token++;pageReads.cancel();main.removeCallbacksAndMessages(null);pasteNow();super.onDestroy() }
+    private fun applyFolderPrivacy() {
+        val settings=AppSettings(this)
+        ScreenPrivacy.apply(this,settings)
+        val protected=settings.folderLockEnabled && shown.any { FolderLock.isConfigured(this,it.folder) }
+        if(protected) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
+        }
+    }
     /** Pasting waits until this window has given focus back, so the key reaches the app underneath. */
     override fun onWindowFocusChanged(hasFocus:Boolean) { super.onWindowFocusChanged(hasFocus);if(!hasFocus)pasteNow() }
     private fun pasteNow() { if(pasteOnLeave) { pasteOnLeave=false;client.paste() } }
@@ -278,12 +292,16 @@ class PickerActivity:Activity() {
         if(!wanted && filter!=DaemonClient.Filter() || filter.pinnedOnly && !pinned || filter.folder!=null && folders.none { it.equals(filter.folder,ignoreCase=true) }) {
             filter=DaemonClient.Filter();load(true);return
         }
-        val key=listOf(wanted,pinned,folders,filter,ChipColorStore(this).signature(folders))
+        val key=listOf(wanted,pinned,folders,filter,ChipColorStore(this).signature(folders),FolderLock.signature(this))
         if(key==chipKey)return
         val scrolled=ClipViews.chipsScrolled(chips)
         chipKey=key;chips.removeAllViews();ClipViews.filtersShown=wanted
         chips.visibility=if(wanted)View.VISIBLE else View.GONE
-        if(wanted)chips.addView(ClipViews.filters(this,getString(R.string.filter_all),pinned,folders,filter,scrolled,dp(20)) { next -> filter=next;load(true) })
+        if(wanted)chips.addView(ClipViews.filters(this,getString(R.string.filter_all),pinned,folders,filter,scrolled,dp(20)) { next ->
+            val folder=next.folder
+            if(folder!=null && FolderLock.isLocked(this,folder)) FolderLock.authorize(this,folder) { if(it) { filter=next;load(true) } }
+            else { filter=next;load(true) }
+        })
     }
     private fun rowView()=TextView(this).apply {
         textSize=16f;setTextColor(getColor(R.color.ink));ellipsize=TextUtils.TruncateAt.END
@@ -304,6 +322,7 @@ class PickerActivity:Activity() {
             if(request!=token || isDestroyed)return@read
             if(page.issue.isEmpty()) { showFilters(page.status);if(request!=token)return@read }
             shown=if(page.issue.isEmpty())page.rows else emptyList();shownQuery=text
+            applyFolderPrivacy()
             // One result: in Quick copy's plain list the pinned entries that lead it become shortcuts over the rows.
             plainShown=quick && plain;splitShown()
             noTexts=page.issue.isEmpty() && shown.isEmpty();showImages()
@@ -534,13 +553,17 @@ internal object ClipViews {
                 // Drawn 36 dp high inside a 48 dp touch area.
                 background=RippleDrawable(ColorStateList.valueOf(context.getColor(R.color.selected)),shape(fill,dp(context,18).toFloat()),null)
                     .apply { setLayerInset(0,0,dp(context,6),0,dp(context,6)) }
+                if(filter.folder!=null) {
+                   background=FolderLock.watermark(context,background,filter.folder,ink)
+                    contentDescription=listOfNotNull(spoken?:label,R.string.folder_lock_chip_description.takeIf { FolderLock.isConfigured(context,filter.folder) }?.let(context::getString)).joinToString(". ")
+                }
                 isClickable=true;isFocusable=true;isSelected=chosen;filterTouchesWhenObscured=true
                 accessibilityDelegate=object:View.AccessibilityDelegate() {
                     override fun onInitializeAccessibilityNodeInfo(host:View,info:android.view.accessibility.AccessibilityNodeInfo) {
                         super.onInitializeAccessibilityNodeInfo(host,info);info.className=RadioButton::class.java.name;info.isCheckable=true;info.isChecked=chosen
                     }
                 }
-                setOnClickListener { if(!chosen)pick(filter) }
+                setOnClickListener { if(!chosen || filter.folder?.let { FolderLock.isLocked(context,it) }==true)pick(filter) }
             },LinearLayout.LayoutParams(-2,-2).apply { marginEnd=dp(context,8) })
         }
         add(first,DaemonClient.Filter(),ChipColorStore.ALL)

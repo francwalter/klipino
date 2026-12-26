@@ -169,7 +169,7 @@ class MainActivity:Activity() {
         home.adapter.deleted=::rowSwiped;home.adapter.moved=::rowMoved
         backups=Backups(this,ui,client,{ title,body -> sheet(title,body) },::notifyText) { notConnected() }
         backups.colorsChanged={ home.recolor() }
-        backups.settingsChanged={ recreate() }
+        backups.settingsChanged={ FolderLock.configurationChanged();HistoryWidget.update(this);recreate() }
         backups.maxAgeDays={ latest.getInt("maxAgeDays") }
         backups.working={ text -> if(text!=null)notifyText(text,true) else if(snackbar!=null && snackbar===workingNotice)removeNotice() }
         window.insetsController?.setSystemBarsAppearance(if(light)WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
@@ -228,7 +228,9 @@ class MainActivity:Activity() {
         main.postDelayed(this,TIME_TICK_MS)
     } }
     override fun onStart() {
-        super.onStart();visible=true;applyPrivacy();checkLock();AppLock.shown();HistoryWidget.syncLock(this)
+        super.onStart();visible=true;applyPrivacy();checkLock()
+        if(FolderLock.shown(this)) { rows=emptyList();home.clearRows() }
+        AppLock.shown();HistoryWidget.syncLock(this)
         // A search word belongs to one visit. Opened again later, the app shows the whole list and not what was looked for last
         // time. A short step out (sharing, the phone's unlock, a glance at another app) keeps the word.
         if(leftAt>0 && SystemClock.elapsedRealtime()-leftAt !in 0 until SEARCH_KEPT_MS && home.search.text.isNotEmpty())home.search.setText("")
@@ -308,11 +310,21 @@ class MainActivity:Activity() {
     }
     private fun isLauncherIntent(intent:Intent?)=intent?.action==Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
     private fun applyPrivacy() {
-        ScreenPrivacy.apply(this,settings);dialogs.forEach { ScreenPrivacy.apply(it.window,settings) }
+        ScreenPrivacy.apply(this,settings)
+        val protected= settings.folderLockEnabled && rows.any { FolderLock.isConfigured(this,it.folder) }
+        if(protected) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
+        }
+        dialogs.forEach {
+            ScreenPrivacy.apply(it.window,settings)
+            if(protected)it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
     override fun onStop() {
         visible=false;request++;navigation++;pageReads.cancel();client.removeListener(changed);main.removeCallbacksAndMessages(null)
-        AppLock.left(isChangingConfigurations);if(!isChangingConfigurations)leftAt=SystemClock.elapsedRealtime()
+        AppLock.left(isChangingConfigurations);FolderLock.left(isChangingConfigurations)
+        if(!isChangingConfigurations)leftAt=SystemClock.elapsedRealtime()
         // Saved copies were on screen: the background suggestion may come on a later visit.
         if(!isChangingConfigurations && rows.isNotEmpty() && page==null && lockCover==null && !settings.backgroundDue)settings.backgroundDue=true
         // A new choice of light or dark reaches the phone once the page is off the screen, not while it is being rebuilt for that choice.
@@ -367,6 +379,13 @@ class MainActivity:Activity() {
         fun receive(result:DaemonClient.Page) {
             if(!visible || token!=request)return
             if(append && result.generation!=generation) { refresh();return }
+            if(result.status.containsKey("folders")) {
+                val folders=result.status.getStringArray("folders")?.toList().orEmpty()
+                FolderLock.reconcile(this,folders)
+                if(filter.folder!=null && folders.none { it.equals(filter.folder,ignoreCase=true) }) {
+                    filter=DaemonClient.Filter();home.filter=filter;rows=emptyList();home.clearRows();refresh(reset=true);return
+                }
+            }
             rows=if(append)(rows+result.rows).distinctBy { it.id } else result.rows
             loadedQuery=query
             if(retrying) { retrying=false;if(result.issue.isNotEmpty())notifyUser(R.string.retry_read_failed) }
@@ -378,6 +397,7 @@ class MainActivity:Activity() {
             offline=result.offline;generation=result.generation
             syncUndo(latest)
             home.show(result,rows,recorderStateOf(latest,offline),query)
+            applyPrivacy()
             listTotal=result.total
             if(selectAllPending) { selectAllPending=false;focusCount=0;home.adapter.selectAll() }
             if(reset){restoredAnchor=null;restoredCount=40;home.scrollTo()}
@@ -734,7 +754,10 @@ class MainActivity:Activity() {
             box.addView(ui.button(s(R.string.cancel)){dialog.dismiss()})
         }
     }
-    private fun rowClick(id:Long) { if(home.adapter.selecting)home.adapter.toggle(id) else { hints.tapped();home.hintRetired=hints.learned;copyEntry(id) } }
+    private fun rowClick(id:Long) { if(home.adapter.selecting)home.adapter.toggle(id) else {
+        hints.tapped();home.hintRetired=hints.learned
+        copyEntry(id)
+    } }
     private fun copyEntry(id:Long) {
         val token=++navigation
         // Short texts arrive whole with the list: copy at once, without asking the recorder again.
@@ -1742,6 +1765,13 @@ class MainActivity:Activity() {
         if(view is ViewGroup)for(index in 0 until view.childCount)findScroll(view.getChildAt(index))?.let { return it }
         return null
     }
+    private fun folderLockChanged() {
+        FolderLock.configurationChanged()
+        request++;pageReads.cancel();rows=emptyList();home.clearRows()
+        settingsPage?.update?.invoke(latest)
+        HistoryWidget.update(this)
+        applyPrivacy();refresh(reset=true)
+    }
     private fun showSettings() {
         val created=SettingsPage(ui,pages,settings,client).create(latest,::closePage,{ action ->
             settingsFocus=action.name
@@ -1776,8 +1806,13 @@ class MainActivity:Activity() {
                 SettingsPage.Action.TILE_MODE->tileMode()
                 SettingsPage.Action.COPY_PARTS->copyParts()
                 SettingsPage.Action.APP_LOCK->toggleAppLock()
+                SettingsPage.Action.FOLDER_LOCK->Unit
                 SettingsPage.Action.LOCK_AFTER->choiceSheet(R.string.lock_after,listOf(R.string.lock_now,R.string.lock_1,R.string.lock_5),
                     AppSettings.lockDelays.indexOf(settings.lockAfter)) { settings.lockAfter=AppSettings.lockDelays[it] }
+                SettingsPage.Action.FOLDER_LOCK_AFTER->choiceSheet(R.string.lock_after,listOf(R.string.lock_now,R.string.lock_1,R.string.lock_5),
+                    AppSettings.lockDelays.indexOf(settings.folderLockAfter)) {
+                    settings.folderLockAfter=AppSettings.lockDelays[it];settingsPage?.update?.invoke(latest)
+                }
                 SettingsPage.Action.WIDGET->optionPage("widget-options")
                 SettingsPage.Action.QUICK_COPY->optionPage("quick-options")
                 SettingsPage.Action.NOTIFICATION_ACTIONS->notificationActions()
@@ -1804,7 +1839,7 @@ class MainActivity:Activity() {
         },{ issue ->
             if(issue.isNotEmpty()){operationIssue=issue;notifyUser(R.string.preference_failed)}
             applyPrivacy();updateCopyHint();refresh()
-        })
+        },::folderLockChanged)
         settingsPage=created;showPage("settings",created.view)
         // Each page Settings opens is built off screen for the search, the way it is built when it is opened.
         settingsSearch=SettingsSearch(ui,created.view,settingsState,listOf(

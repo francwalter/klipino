@@ -165,10 +165,12 @@ class Ui(val activity: Activity) {
         return heading
     }
     /** A smaller heading inside a section, over a group of its own. */
-    fun subheading(parent:LinearLayout,value:String) {
+    fun subheading(parent:LinearLayout,value:String):TextView {
         parent.addView(space(16))
-        parent.addView(title(value,15f).apply { isAccessibilityHeading=true },LinearLayout.LayoutParams(-1,-2).apply { marginStart=aligned;marginEnd=aligned })
+        val heading=title(value,15f).apply { isAccessibilityHeading=true }
+        parent.addView(heading,LinearLayout.LayoutParams(-1,-2).apply { marginStart=aligned;marginEnd=aligned })
         parent.addView(space(8))
+        return heading
     }
     /** A quiet line under a group, about the whole section, on the same edge as the words in the group. */
     fun note(parent:LinearLayout,value:CharSequence)=text(value,14f,true).apply {

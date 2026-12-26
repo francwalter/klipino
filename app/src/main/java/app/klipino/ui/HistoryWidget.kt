@@ -156,9 +156,10 @@ class HistoryWidget : AppWidgetProvider() {
         fun syncLock(context: Context) { if (drawnLocked != AppLock.enabled(context)) refresh(context) }
 
         /** One row as the widget draws it: [text] is the whole text when [complete], else its start; [kept]: pinned or in a folder, so "Delete after" leaves it. */
-        private class Item(val id: Long, val time: Long, val text: String, val title: String?, val pinned: Boolean, val complete: Boolean, val kept: Boolean)
+        private class Item(val id: Long, val time: Long, val text: String, val title: String?, val pinned: Boolean, val complete: Boolean,
+                           val kept: Boolean,val folder:String?=null)
         /** Rows read from the saved file, kept while its files stay as they were: a few rows, never the whole history. */
-        private class Kept(val files: List<Long>, val shows: String, val items: List<Item>, val maxAgeDays: Int)
+        private class Kept(val files: List<Long>, val shows: String, val items: List<Item>, val maxAgeDays: Int,val lockedFolders:Set<String>)
         @Volatile private var kept: Kept? = null
 
         /**
@@ -172,7 +173,12 @@ class HistoryWidget : AppWidgetProvider() {
             val shows = AppSettings(context).widgetShows
             val daemon = daemon(context)
             val started = SystemClock.elapsedRealtime()
-            return if (daemon?.connected() == true) fromRecorder(daemon, shows).also { trace("rows from the recorder: ${it?.size}", started) }
+            return if (daemon?.connected() == true) {
+                try {
+                    (fromRecorder(daemon, shows,FolderLock.configuredFolders(context))
+                        ?: fromFile(context,shows)).also { trace("rows from the recorder or saved file: ${it.size}", started) }
+                } catch (_:Exception) { null } catch (_:OutOfMemoryError) { null }
+            }
             // A recorder still connecting (it reads a large history first) redraws the widget once it is there: until then the rows stay.
             else if (showing && daemon?.told == Situation.CONNECTING) null
             else try { fromFile(context, shows) } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
@@ -188,15 +194,15 @@ class HistoryWidget : AppWidgetProvider() {
             }
             return daemon
         }
-        private fun fromRecorder(daemon: DaemonClient, shows: String): List<Item>? {
+        private fun fromRecorder(daemon: DaemonClient, shows: String, lockedFolders:Set<String>): List<Item>? {
             val items = ArrayList<Item>()
             // Pinned ones first (unless only recent ones are wanted), then the rest; a few pages at most.
             for (pinnedOnly in if (shows == "recent") listOf(false) else if (shows == "pinned") listOf(true) else listOf(true, false)) {
                 var offset = 0; var pages = 0
                 while (items.size < MAX_ROWS && pages++ < MAX_PAGES) {
-                    val read = daemon.livePage(pinnedOnly, offset, PAGE) ?: return null
+                    val read = daemon.livePage(pinnedOnly, offset, PAGE,lockedFolders) ?: return null
                     read.rows.filter { !it.sensitive && (pinnedOnly || shows == "recent" || !it.pinned) }
-                        .forEach { items += Item(it.id, it.time, it.preview, it.title, it.pinned, it.complete, it.pinned || it.folder != null) }
+                        .forEach { items += Item(it.id, it.time, it.preview, it.title, it.pinned, it.complete, it.pinned || it.folder != null,it.folder) }
                     offset += read.rows.size
                     if (read.rows.size < PAGE || offset >= read.total) break
                 }
@@ -210,17 +216,19 @@ class HistoryWidget : AppWidgetProvider() {
         private fun fromFile(context: Context, shows: String): List<Item> {
             val started = SystemClock.elapsedRealtime()
             val files = files(context)
-            val reuse = kept?.takeIf { it.files == files && it.shows == shows }
+            val locked=FolderLock.configuredFolders(context)
+            val reuse = kept?.takeIf { it.files == files && it.shows == shows && it.lockedFolders==locked }
             val rows = reuse ?: run {
                 kept = null
                 val history = PrivateHistory.readOffline(context)
                 // Read for the widget alone, the whole history is let go at once; a screen of the app that is open keeps it.
                 if ((context.applicationContext as? ClipApplication)?.screens == 0) PrivateHistory.release()
-                val items = history.entries.asSequence().filter { !it.sensitive && (shows != "pinned" || it.pinned) }
+                val items = history.entries.asSequence().filter { !it.sensitive && (shows != "pinned" || it.pinned) &&
+                    it.folder?.let { folder -> locked.none { it.equals(folder,ignoreCase=true) } } != false }
                     // The saved order, which is the order of the app's own list and holds an arrangement made by hand.
                     .sortedWith(compareByDescending<Entry> { shows != "recent" && it.pinned })
-                    .take(MAX_ROWS).map { Item(it.id, it.timestamp, it.text.take(KEEP_CHARS), it.title, it.pinned, it.text.length <= KEEP_CHARS, it.isProtected) }.toList()
-                Kept(files, shows, items, history.maxAgeDays).also { kept = it }
+                    .take(MAX_ROWS).map { Item(it.id, it.timestamp, it.text.take(KEEP_CHARS), it.title, it.pinned, it.text.length <= KEEP_CHARS, it.isProtected,it.folder) }.toList()
+                Kept(files, shows, items, history.maxAgeDays,locked).also { kept = it }
             }
             trace("rows from ${if (reuse != null) "the last read" else "the file"}: ${rows.items.size}", started)
             // Text past "Delete after" that is neither pinned nor in a folder leaves the widget as it leaves the list, also between two reads.
@@ -234,9 +242,13 @@ class HistoryWidget : AppWidgetProvider() {
         private fun text(context: Context, id: Long): Pair<String, String?>? {
             val started = SystemClock.elapsedRealtime()
             val daemon = daemon(context)
-            if (daemon?.connected() == true) daemon.liveText(id)?.let { trace("copy from the recorder", started); return if (it.sensitive) null else it.text?.let { text -> text to it.title } }
-            kept?.takeIf { it.files == files(context) }?.items?.firstOrNull { it.id == id && it.complete }?.let { trace("copy from the last read", started); return it.text to it.title }
-            return PrivateHistory.readOffline(context).entries.firstOrNull { it.id == id && !it.sensitive }?.let { it.text to it.title }.also {
+            if (daemon?.connected() == true) daemon.liveText(id)?.let {
+                trace("copy from the recorder", started)
+                return if (it.sensitive || FolderLock.isConfigured(context,it.folder)) null else it.text?.let { text -> text to it.title }
+            }
+            kept?.takeIf { it.files == files(context) }?.items?.firstOrNull { it.id == id && it.complete && !FolderLock.isConfigured(context,it.folder) }
+                ?.let { trace("copy from the last read", started); return it.text to it.title }
+            return PrivateHistory.readOffline(context).entries.firstOrNull { it.id == id && !it.sensitive && !FolderLock.isConfigured(context,it.folder) }?.let { it.text to it.title }.also {
                 if ((context.applicationContext as? ClipApplication)?.screens == 0) PrivateHistory.release()
                 trace("copy from the file", started)
             }

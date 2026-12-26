@@ -31,6 +31,11 @@
     <string name="app_lock_setup_title">Set a screen lock first</string>
     <string name="app_lock_setup_body">App lock uses this phone’s fingerprint, PIN, pattern or password. Set a screen lock in the phone’s settings, then turn App lock on.</string>
     <string name="open_security_settings">Open security settings</string>
+    <string name="folder_lock">Folder lock</string>
+    <string name="folder_lock_body">Ask for this phone’s unlock before showing selected folders. Locked folders are left out of Quick copy, widgets and plain exports. Screenshots are blocked while their contents are visible.</string>
+    <string name="folder_lock_options">Folders to lock</string>
+    <string name="folder_lock_screen_lock_required">Set a fingerprint, PIN, pattern or password on this phone before using Folder lock.</string>
+    <string name="folder_lock_chip_description">Folder lock is on.</string>
     <string name="widget_locked">Locked. Tap to open Klipino.</string>
     <string name="widget_shows">Home screen widget</string>
     <string name="widget_all">Pinned, then recent</string>

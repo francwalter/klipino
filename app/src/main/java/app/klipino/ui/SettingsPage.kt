@@ -16,7 +16,7 @@ import app.klipino.client.changeSensitivePolicy
 import app.klipino.core.*
 
 class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val settings:AppSettings,private val client:DaemonClient) {
-    enum class Action { LIMIT, DUPLICATES, START, STOP, TILE_ADD, APPEARANCE, BATTERY, WELCOME, SUPPORT, GUIDE, NOTIFICATIONS, NOTIFICATION_ACTIONS, TILE_MODE, MOTION, WELCOME_FREQUENCY, UPDATES, SOURCE, LICENSES, SENSITIVE_INDEFINITE, SENSITIVE_DURATION, CLIPBOARD_ACCESS_NOTICES, AGE, STORAGE, EXCLUDED, BACKUP, IMAGES, COPY_PARTS, APP_LOCK, LOCK_AFTER, WIDGET, QUICK_COPY, IMAGE_SIZE, IMAGE_QUALITY, JOIN, SENSITIVE_SKIP }
+    enum class Action { LIMIT, DUPLICATES, START, STOP, TILE_ADD, APPEARANCE, BATTERY, WELCOME, SUPPORT, GUIDE, NOTIFICATIONS, NOTIFICATION_ACTIONS, TILE_MODE, MOTION, WELCOME_FREQUENCY, UPDATES, SOURCE, LICENSES, SENSITIVE_INDEFINITE, SENSITIVE_DURATION, CLIPBOARD_ACCESS_NOTICES, AGE, STORAGE, EXCLUDED, BACKUP, IMAGES, COPY_PARTS, APP_LOCK, LOCK_AFTER, FOLDER_LOCK, FOLDER_LOCK_AFTER, WIDGET, QUICK_COPY, IMAGE_SIZE, IMAGE_QUALITY, JOIN, SENSITIVE_SKIP }
     companion object {
         val widgetLabels=listOf(R.string.widget_all,R.string.widget_pinned_only,R.string.widget_recent_only)
         /** What can stand between several items that are copied, shared or merged together, in the order it is offered. */
@@ -27,7 +27,7 @@ class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val s
     }
     data class Page(val view:View,val update:(Bundle)->Unit)
     private fun s(id:Int)=ui.activity.getString(id)
-    fun create(status:Bundle,back:()->Unit,action:(Action)->Unit,localChanged:(String)->Unit):Page {
+    fun create(status:Bundle,back:()->Unit,action:(Action)->Unit,localChanged:(String)->Unit,folderLockChanged:()->Unit={}):Page {
         var latest=status
         var updating=false
         var pauseSaving=false
@@ -61,6 +61,12 @@ class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val s
         lateinit var join:Ui.PreferenceRow
         lateinit var appLock:Switch
         lateinit var lockAfter:Ui.PreferenceRow
+        lateinit var folderLock:Switch
+        lateinit var folderLockSummary:TextView
+        lateinit var folderLockHeading:TextView
+        lateinit var folderLockAfter:Ui.PreferenceRow
+        lateinit var folderLockBox:Ui.Group
+        var folderLockRowsStart=0
         lateinit var widget:Ui.PreferenceRow
         lateinit var offlineNotice:TextView
         lateinit var recorderLabel:TextView
@@ -277,6 +283,21 @@ class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val s
                 updating=true;control.isChecked=AppLock.enabled(ui.activity,settings);updating=false;action(Action.APP_LOCK)
             }.first.apply { tag=Action.APP_LOCK.name }
             lockAfter=preference(R.string.lock_after,Action.LOCK_AFTER)
+            val folderToggle=toggle(R.string.folder_lock,settings.folderLockEnabled,R.string.folder_lock_body) { control,value ->
+                if(value && !AppLock.available(ui.activity)) {
+                    updating=true;control.isChecked=false;updating=false
+                    android.widget.Toast.makeText(ui.activity,R.string.folder_lock_screen_lock_required,android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    settings.folderLockEnabled=value
+                    folderLockChanged()
+                }
+            }
+            folderLock=folderToggle.first.apply { tag=Action.FOLDER_LOCK.name }
+            folderLockSummary=folderToggle.second!!
+            folderLockHeading=subheading(R.string.folder_lock_options).apply { visibility=View.GONE }
+            surface();folderLockBox=box
+            folderLockAfter=preference(R.string.lock_after,Action.FOLDER_LOCK_AFTER)
+            folderLockRowsStart=folderLockBox.childCount
             ui.note(content,s(R.string.privacy_mandatory))
 
             // "Appearance" is the row for light and dark; the section it stands in has a name of its own.
@@ -344,6 +365,31 @@ class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val s
             updating=true;appLock.isChecked=locking;updating=false
             lockAfter.view.visibility=if(locking)View.VISIBLE else View.GONE
             lockAfter.summary.text=s(when(settings.lockAfter) { 1->R.string.lock_1;5->R.string.lock_5;else->R.string.lock_now })
+            val folders=FolderOrder(ui.activity).arrange(new.getStringArray("folders")?.toList().orEmpty())
+            val hasFolders=folders.isNotEmpty()
+            updating=true;folderLock.isChecked=settings.folderLockEnabled;updating=false
+            folderLock.visibility=if(hasFolders)View.VISIBLE else View.GONE
+            folderLockSummary.visibility=if(hasFolders)View.VISIBLE else View.GONE
+            val folderDetails=hasFolders && settings.folderLockEnabled
+            folderLockHeading.visibility=if(folderDetails)View.VISIBLE else View.GONE
+            folderLockBox.visibility=if(folderDetails)View.VISIBLE else View.GONE
+            folderLockAfter.view.visibility=if(folderDetails)View.VISIBLE else View.GONE
+            folderLockAfter.summary.text=s(when(settings.folderLockAfter) { 1->R.string.lock_1;5->R.string.lock_5;else->R.string.lock_now })
+            if(folderLockBox.childCount>folderLockRowsStart)
+                folderLockBox.removeViews(folderLockRowsStart,folderLockBox.childCount-folderLockRowsStart)
+            if(folderDetails)folders.forEach { folder ->
+                val checked=settings.folderLockFolders.any { it.equals(folder,ignoreCase=true) }
+                val control=Switch(ui.activity).apply {
+                    text=folder;textSize=16f;ui.switchRoom(this,false);isChecked=checked
+                    setOnCheckedChangeListener { _,value ->
+                        val selected=settings.folderLockFolders.filterNot { it.equals(folder,ignoreCase=true) }.toMutableSet()
+                        if(value)selected+=folder
+                        settings.folderLockFolders=selected
+                        folderLockChanged()
+                    }
+                }
+                ui.styleSwitch(control);folderLockBox.addView(control,LinearLayout.LayoutParams(-1,-2));folderLockBox.row(control)
+            }
             widget.summary.text=s(widgetLabels[AppSettings.widgetChoices.indexOf(settings.widgetShows)])
             join.summary.text=s(joinLabels.getValue(settings.separator))
             copyParts.summary.text=settings.copyParts.let { chosen ->

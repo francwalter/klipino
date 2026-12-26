@@ -132,6 +132,17 @@ class HistoryFeaturesTest {
         assertTrue(store.open().state.entries.isEmpty())
     }
 
+    @Test fun searchExcludesLockedFoldersBeforePaginationAndMatchesNamesIgnoringCase() {
+        val repo = Store().open()
+        repo.addNote("private work", 1, folder = "Work")
+        repo.addNote("private home", 2, folder = "Home")
+        repo.capture("ordinary", 3)
+
+        assertEquals(setOf("private work", "ordinary"), repo.search("", excludedFolders = setOf("Home")).map { it.text }.toSet())
+        assertEquals(listOf("private home"), repo.search("private", excludedFolders = setOf("work")).map { it.text })
+        assertEquals(listOf("private home"), repo.search("", folder = "home", excludedFolders = setOf("Work")).map { it.text })
+    }
+
     @Test fun copyingAPinnedTextKeepsItPinned() {
         val repo = Store().open()
         val note = repo.addNote("hello", 1, folder = "Greetings")
