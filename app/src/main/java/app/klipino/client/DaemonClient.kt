@@ -36,7 +36,7 @@ class DaemonClient(private val context: Context) {
         val complete:Boolean=false)
     data class Page(val status:Bundle,val rows:List<Row>,val total:Int,val generation:Long,val offline:Boolean,val issue:String="")
     data class TextResult(val text:String?,val issue:String="",val sensitive:Boolean=false,val expiry:Expiry?=null,
-        val pinned:Boolean=false,val title:String?=null,val folder:String?=null
+        val pinned:Boolean=false,val title:String?=null,val folder:String?=null)
     /** Which entries a page shows. */
     data class Filter(val pinnedOnly:Boolean=false,val folder:String?=null)
     // Asynchronous messages are not held behind a pending layout pass, so history updates show a frame sooner.
@@ -795,8 +795,7 @@ class DaemonClient(private val context: Context) {
                     val entry=service.entry(id)
                     if(entry.getBoolean("ok"))TextResult(entry.getString("text"),sensitive=entry.getBoolean("sensitive"),
                         expiry=entry.getLong("expiryTime").takeIf { it>0 }?.let { Expiry(entry.getInt("expiryBoot",-1),it) },
-                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"),
-                        folder=entry.getString("folder"))
+                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"))
                     else TextResult(null,entry.getString("issue","HISTORY_READ_FAILED").orEmpty())
                 }else offlineText()
             } catch(t:Exception) {
@@ -821,8 +820,7 @@ class DaemonClient(private val context: Context) {
                     if(!entry.getBoolean("ok"))null
                     else id to TextResult(entry.getString("text"),sensitive=entry.getBoolean("sensitive"),
                         expiry=entry.getLong("expiryTime").takeIf { it>0 }?.let { Expiry(entry.getInt("expiryBoot",-1),it) },
-                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"),
-                        folder=entry.getString("folder"))
+                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"))
                 } else {
                     val byId=savedHistory().entries.associateBy { it.id }
                     ids.mapNotNull { id -> byId[id]?.let { id to TextResult(it.text,sensitive=it.sensitive,expiry=it.expiry,pinned=it.pinned,
