@@ -131,8 +131,8 @@ check("only the recorder can hand an image to the image provider, and saved imag
 daemon = text("app/src/main/java/app/klipino/daemon/ClipboardUserService.kt")
 aidl = text("app/src/main/aidl/app/klipino/ipc/IClipboardDaemon.aidl")
 methods = re.findall(r"\b(?:Bundle|String|void)\s+(\w+)\([^;]*?\)\s*=\s*\d+\s*;", aidl)
-check("all AIDL entrypoints implemented", all(re.search(r"override fun " + name + r"\(", daemon) for name in methods) and len(methods) == 41 and
-      {"attachEncrypted", "attachJournaled", "setSensitivePolicy", "view", "importBatch", "deleteEntries", "moveEntry", "retentionPreview", "protectionPreview", "restoreSettings"}.issubset(methods))
+check("all AIDL entrypoints implemented", all(re.search(r"override fun " + name + r"\(", daemon) for name in methods) and len(methods) == 42 and
+      {"attachEncrypted", "attachJournaled", "setSensitivePolicy", "view", "importBatch", "deleteEntries", "moveEntry", "retentionPreview", "protectionPreview", "restoreSettings", "previousText"}.issubset(methods))
 for name in methods:
     if name == "destroy":
         continue

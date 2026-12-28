@@ -32,7 +32,7 @@ import java.util.UUID
 private val clipboardWriter=java.util.concurrent.Executors.newSingleThreadExecutor { java.lang.Thread(it,"clipboard-write").apply { isDaemon=true } }
 
 class MainActivity:Activity() {
-    companion object { const val ACTION_OPEN_HISTORY="app.klipino.OPEN_HISTORY";const val ACTION_NEW_NOTE="app.klipino.NEW_NOTE";const val ACTION_RECORDER_FIX="app.klipino.RECORDER_FIX";private const val UNDO_MS=5000;private const val UNDO_MANY_MS=8000;private const val TIME_TICK_MS=20_000L;private const val SEARCH_KEPT_MS=60_000L;private const val BACKGROUND_RETURN_MS=10*60_000L;private const val BATTERY_RECHECK_MS=3000L;private const val IMAGE_ROW=20 }
+    companion object { const val ACTION_OPEN_HISTORY="app.klipino.OPEN_HISTORY";const val ACTION_SEARCH="app.klipino.SEARCH";const val ACTION_NEW_NOTE="app.klipino.NEW_NOTE";const val ACTION_RECORDER_FIX="app.klipino.RECORDER_FIX";private const val UNDO_MS=5000;private const val UNDO_MANY_MS=8000;private const val TIME_TICK_MS=20_000L;private const val SEARCH_KEPT_MS=60_000L;private const val BACKGROUND_RETURN_MS=10*60_000L;private const val BATTERY_RECHECK_MS=3000L;private const val IMAGE_ROW=20 }
     private val client get()=(application as ClipApplication).daemon
     private val main=Handler(Looper.getMainLooper())
     private lateinit var ui:Ui
@@ -106,6 +106,7 @@ class MainActivity:Activity() {
     private var recorderContent:LinearLayout?=null
     private var recorderDialog:Dialog?=null
     private lateinit var shell:FrameLayout
+    private var searchRequested=false
     private var lockCover:View?=null
     private val changed:()->Unit={ if(visible){refresh();main.post { maybeShowPrompts() }} }
     private val searchChanged=Runnable { if(visible)refresh(reset=true) }
@@ -115,7 +116,9 @@ class MainActivity:Activity() {
     override fun attachBaseContext(newBase:Context) { super.attachBaseContext(AppSettings.themedContext(newBase)) }
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
-        val openHistory=intent.action==ACTION_OPEN_HISTORY
+        if(state?.getBoolean("editor_changed")==true && (intent.action==ACTION_SEARCH || intent.action==ACTION_NEW_NOTE))intent.action=null
+        searchRequested=intent.action==ACTION_SEARCH
+        val openHistory=searchRequested || intent.action==ACTION_OPEN_HISTORY
         if(openHistory)intent.action=null
         settings=AppSettings(this)
         ScreenPrivacy.apply(this,settings)
@@ -241,7 +244,8 @@ class MainActivity:Activity() {
     }
     override fun onPostResume() {
         super.onPostResume();main.post {
-            if(reopenAppearance && pageKind=="settings") { reopenAppearance=false;appearance() }
+            if(searchRequested)focusSearch()
+            else if(reopenAppearance && pageKind=="settings") { reopenAppearance=false;appearance() }
             else if(backgroundReturn>0 && SystemClock.elapsedRealtime()-backgroundReturn<BACKGROUND_RETURN_MS) {
                 backgroundReturn=0;val sheet=backgroundHelp();val shown=BackgroundSettings(this).status()
                 recheckBattery { if(sheet.isShowing && BackgroundSettings(this).status()!=shown) { sheet.dismiss();backgroundHelp() } }
@@ -258,12 +262,13 @@ class MainActivity:Activity() {
         // leave a half-written note open instead of closing or replacing it.
         fun editing()=pageKind=="editor" && editor?.changed()==true
         // What was asked for comes first: the battery sheet doesn't open again over it.
-        if(intent.action==ACTION_OPEN_HISTORY || intent.action==ACTION_NEW_NOTE || isLauncherIntent(intent))backgroundReturn=0
-        if(intent.action==ACTION_OPEN_HISTORY) {
+        searchRequested=intent.action==ACTION_SEARCH && !editing()
+        if(searchRequested || intent.action==ACTION_OPEN_HISTORY || intent.action==ACTION_NEW_NOTE || isLauncherIntent(intent))backgroundReturn=0
+        if(intent.action==ACTION_SEARCH || intent.action==ACTION_OPEN_HISTORY) {
             intent.action=null
             if(!editing()) {
                 dialogs.toList().forEach { it.dismiss() };menu?.dismiss()
-                closePage();hideKeyboard()
+                closePage();if(!searchRequested)hideKeyboard()
             }
         }
         if(isLauncherIntent(intent)){pendingWelcome=true;main.post { maybeShowPrompts() }}
@@ -304,7 +309,20 @@ class MainActivity:Activity() {
         val cover=lockCover ?: return
         shell.removeView(cover);lockCover=null;root.visibility=View.VISIBLE
         dialogs.forEach { it.show() }
-        main.post { maybeShowPrompts() }
+        main.post { if(searchRequested)focusSearch() else maybeShowPrompts() }
+    }
+    override fun onWindowFocusChanged(hasFocus:Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if(hasFocus && searchRequested)focusSearch()
+    }
+    private fun focusSearch() {
+        if(lockCover!=null || !hasWindowFocus())return
+        searchRequested=false
+        home.adapter.clearSelection()
+        filter=DaemonClient.Filter();home.filter=filter
+        if(home.search.text.isNotEmpty())home.search.setText("") else refresh(reset=true)
+        home.search.requestFocus()
+        window.insetsController?.show(WindowInsets.Type.ime())
     }
     private fun isLauncherIntent(intent:Intent?)=intent?.action==Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
     private fun applyPrivacy() {
@@ -1868,8 +1886,11 @@ class MainActivity:Activity() {
             listOf(
                 NoticeButton.PAUSE to R.string.notice_pause,
                 NoticeButton.QUICK_COPY to R.string.shortcut_quick_copy,
-                NoticeButton.STOP to R.string.stop_recorder,
-                NoticeButton.COPY_DATE to R.string.copy_date
+                NoticeButton.STOP to R.string.notice_stop,
+                NoticeButton.COPY_DATE to R.string.copy_date,
+                NoticeButton.NEW_KLIP to R.string.new_klip,
+                NoticeButton.SEARCH to R.string.picker_search,
+                NoticeButton.COPY_PREVIOUS to R.string.copy_previous
             ).forEach { (button,label) ->
                 val control=Switch(this).apply {
                     text=s(label);textSize=16f;ui.switchRoom(this,false)

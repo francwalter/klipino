@@ -559,7 +559,7 @@ class ReleaseChecks(private val test:Instrumentation) {
             stop=notifications.activeNotifications.firstOrNull {
                 it.notification.channelId==RecordingRecoveryService.CHANNEL &&
                     it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()==context.getString(R.string.recording)
-            }?.notification?.actions?.firstOrNull { it.title.toString()==context.getString(R.string.stop_recorder) }?.actionIntent
+            }?.notification?.actions?.firstOrNull { it.title.toString()==context.getString(R.string.notice_stop) }?.actionIntent
             stop!=null
         }
         // The notification Stop action must retain supervision and report a failed

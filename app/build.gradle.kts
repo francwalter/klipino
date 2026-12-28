@@ -10,8 +10,8 @@ android {
         applicationId = "app.klipino"
         minSdk = 30
         targetSdk = 37
-        versionCode = 22
-        versionName = "2.0.1"
+        versionCode = 23
+        versionName = "2.1.0"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         manifestPlaceholders["tileLabel"] = "@string/tile_name"
         testInstrumentationRunner = "app.klipino.UiSmokeInstrumentation"

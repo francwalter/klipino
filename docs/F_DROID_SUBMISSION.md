@@ -2,11 +2,11 @@ Klipino was named ClipHistory (app id app.cliphistory) until version 1.4.9.
 
 # Klipino F-Droid submission
 
-The [Klipino submission](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/63481) uses a separate package. The [original request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/50917) was merged as `app.cliphistory`. ClipHistory ended at 1.4.9 with a different application ID, licence and certificate. Keep its signed builds separate. The [archive request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/63482) should wait until Klipino is available in the index. The old app has no export feature. See [Moving from ClipHistory](../README.md#formerly-cliphistory).
+The [Klipino submission](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/63481) uses a separate package. The [original request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/50917) was merged as `app.cliphistory`. ClipHistory ended at 1.4.9 with a different application ID, licence and certificate. Keep its signed builds separate. The [archive request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/63482) covers the old package. The old app has no export feature. See [Moving from ClipHistory](../README.md#formerly-cliphistory).
 
-## Klipino 2.0.1
+## Klipino 2.1.0
 
-Use the [submission template](../fdroid/submission/app.klipino.yml) for `app.klipino` 2.0.1 (code 22, minimum API 30). For GitLab, replace the build’s `commit: v2.0.1` with the full commit from the public release tag. The [version history](../fdroid/metadata/app.klipino.yml) also retains 2.0.0. The [verification guide](../VERIFICATION.md) lists the 2.0.1 checksums and signer.
+Use the [submission template](../fdroid/submission/app.klipino.yml) for `app.klipino` 2.1.0 (code 23, minimum API 30). For GitLab, replace the build’s `commit: v2.1.0` with the full commit from the public release tag. The [version history](../fdroid/metadata/app.klipino.yml) also retains 2.0.0 and 2.0.1. The [verification guide](../VERIFICATION.md) lists the 2.1.0 checksums and signer.
 
 ## Klipino 2.0.0
 

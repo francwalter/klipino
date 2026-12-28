@@ -44,5 +44,6 @@ interface IClipboardDaemon {
     Bundle addCopy(String text, @nullable String title, @nullable String folder, boolean pinned, in long[] keep) = 37;
     Bundle protectionPreview(in long[] ids, boolean unpin, boolean unfile) = 38;
     Bundle restoreSettings(int limit, int duplicateMode, boolean captureSensitive, boolean autoDelete, int sensitiveMinutes, int maxAgeDays, int storageMb, int cleanFlags, in String[] excludedApps) = 39;
+    Bundle previousText() = 40;
     void destroy() = 16777114;
 }

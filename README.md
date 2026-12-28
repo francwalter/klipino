@@ -127,6 +127,7 @@ Search Settings for a word like **widget**, **colour** or **updates**. Tap a res
 | History | How many entries to keep: 50 to unlimited, 5,000 on a new install. Delete after a day, a week, a month, three months, a year, or never. A storage limit, up to 128 MB. Pinned entries and entries in folders don't count towards these limits and are never deleted by them. One entry per exact text, or skip only repeats in a row. Tidy extra spaces and blank lines. Remove tracking tags like utm_source from the links Klipino saves; the clipboard keeps the original link until you copy the cleaned one from history or Quick copy. Apps you never record from. |
 | Copying | Go back to the previous app after copying. What goes between several items: an empty line, a new line, bullets, dashes, numbers, commas or spaces. |
 | Chips | A colour for All, Pinned and each folder: the default look, one of nine colours, or your own hue and intensity. Hold a chip to change it, or pick the colour when you create a folder. |
+| Notification actions | Choose up to three buttons in **Quick access**. Keep Pause, Quick copy and Stop or swap in Copy date, New Klip, Search or Copy previous. You can choose the date format. |
 | Quick copy | Whether the tile opens Quick copy or the full app. Panel height and position from the tile, the notification and the app icon alike. Picture size, lines per item, the search field, the Pinned and folder chips, and pasting after you pick. |
 | Widget | Pinned then recent, pinned only, or recent only. Picture size, text size, lines per item. A solid, soft or clear background. |
 | Pictures | How many to keep. Keep them as copied, or save them smaller. How large they show on the main page. |
@@ -173,7 +174,7 @@ The full security model, including what encryption does not protect against, is 
 - **Release alerts** On the [repository](https://github.com/saroo98/klipino), choose **Watch → Custom → Releases** and apply your selection. Your GitHub notification preferences control delivery.
 - **On your phone** Klipino only opens the release page when you ask. It never checks for updates in the background. Open it once after updating and check that it says **Recording**.
 
-**Compatibility** See the [2.0.1 release checks](docs/release-2.0.1/RELEASE.md) and [phone tests](DEVICE_TESTS.md).
+**Compatibility** See the [2.1.0 release checks](docs/release-2.1.0/RELEASE.md) and [phone tests](DEVICE_TESTS.md).
 
 For [2.0.0](docs/release-2.0.0/RELEASE.md), [21 emulator runs](https://github.com/saroo98/klipino/actions/runs/50916967661) passed on Android 11 through 17. The signed upgrade from 1.5.0 to 2.0.0 kept the test history and recorder access on Android 16.
 

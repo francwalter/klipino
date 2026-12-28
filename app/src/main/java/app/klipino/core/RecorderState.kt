@@ -149,9 +149,9 @@ enum class Situation(val way: WayOut, val fault: Boolean = false) {
 }
 
 /** A button of the ongoing recorder notification. */
-enum class NoticeButton { WAY_OUT, PAUSE, QUICK_COPY, STOP, COPY_DATE }
+enum class NoticeButton { WAY_OUT, PAUSE, QUICK_COPY, STOP, COPY_DATE, NEW_KLIP, SEARCH, COPY_PREVIOUS }
 
-val CONFIGURABLE_NOTICE_ACTIONS = listOf(NoticeButton.PAUSE, NoticeButton.QUICK_COPY, NoticeButton.STOP, NoticeButton.COPY_DATE)
+val CONFIGURABLE_NOTICE_ACTIONS = NoticeButton.entries.filterNot { it == NoticeButton.WAY_OUT }
 val DEFAULT_NOTICE_ACTIONS = CONFIGURABLE_NOTICE_ACTIONS.take(3).toSet()
 const val MAX_NOTICE_ACTIONS = 3
 
@@ -172,14 +172,15 @@ fun noticeButtons(state:Situation,enabledActions:Set<NoticeButton> = DEFAULT_NOT
     val selected=CONFIGURABLE_NOTICE_ACTIONS.filter { it in enabledActions }.take(MAX_NOTICE_ACTIONS).toSet()
     val hasWayOut=state.way!=WayOut.NONE
     val order=if(hasWayOut && NoticeButton.COPY_DATE in selected)
-        listOf(NoticeButton.STOP,NoticeButton.COPY_DATE,NoticeButton.QUICK_COPY)
-    else listOf(NoticeButton.PAUSE,NoticeButton.QUICK_COPY,NoticeButton.STOP,NoticeButton.COPY_DATE)
+        listOf(NoticeButton.STOP,NoticeButton.COPY_DATE,NoticeButton.QUICK_COPY,NoticeButton.NEW_KLIP,NoticeButton.SEARCH,NoticeButton.COPY_PREVIOUS)
+    else CONFIGURABLE_NOTICE_ACTIONS
     return buildList {
         if(hasWayOut)add(NoticeButton.WAY_OUT)
         order.forEach { button ->
             val applicable=when(button) {
                 NoticeButton.PAUSE->state.working
-                NoticeButton.QUICK_COPY->state.working || state==Situation.PAUSED || state==Situation.HISTORY_FULL
+                NoticeButton.QUICK_COPY,NoticeButton.NEW_KLIP,NoticeButton.SEARCH,NoticeButton.COPY_PREVIOUS->
+                    state.working || state==Situation.PAUSED || state==Situation.HISTORY_FULL
                 else->true
             }
             if(button in selected && applicable)add(button)

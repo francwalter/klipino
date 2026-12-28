@@ -1,0 +1,5 @@
+Choose up to three recorder buttons in Settings → Quick access → Notification actions. Add Search, New Klip, Copy previous or Copy date. You can set the date format.
+
+Drag a Klip slowly after a long press to move it.
+
+On Xiaomi, Redmi and POCO phones with Android 14 or later, Klipino refreshes the recorder notification quietly to help keep it visible on HyperOS.

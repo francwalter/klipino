@@ -1,7 +1,12 @@
 package app.klipino.client
 
 import android.app.*
+import android.content.BroadcastReceiver
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.PowerManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -13,6 +18,7 @@ import app.klipino.core.NoticeButton
 import app.klipino.core.NotificationDateFormat
 import app.klipino.core.Situation
 import app.klipino.core.noticeButtons
+import app.klipino.ui.AppLock
 import app.klipino.ui.AppSettings
 import app.klipino.ui.ClipboardPayload
 import app.klipino.ui.MainActivity
@@ -32,6 +38,35 @@ class RecordingRecoveryService : Service() {
     /** Set when recording stopped without the person: this notification then sounds once and shows on the lock screen, instead of a second one beside it. */
     private var alerting=false
     private val changed:()->Unit={ if(client.shouldStopRecovery())stopSelf() else updateNotification() }
+    // HyperOS can fold an unchanged notification after six hours. Never wake the phone or undo a swipe.
+    private inner class Renewal : BroadcastReceiver(), Runnable {
+        private val main=Handler(mainLooper)
+        private var due=0L
+        fun arm() {
+            main.removeCallbacks(this)
+            due=SystemClock.elapsedRealtime()+RENEW_MS
+            main.postDelayed(this,RENEW_MS)
+        }
+        override fun onReceive(context:Context,intent:Intent) {
+            if(intent.action==Intent.ACTION_SCREEN_ON)run()
+        }
+        override fun run() {
+            main.removeCallbacks(this)
+            if(due==0L || !getSystemService(PowerManager::class.java).isInteractive)return
+            // Handler time excludes deep sleep. Recalculate the remaining delay on each wake.
+            val wait=due-SystemClock.elapsedRealtime()
+            if(wait>0) { main.postDelayed(this,wait);return }
+            due=0L
+            val state=client.situation()
+            if(alerting || stopFailed || failure!=0 || !(state.working || state==Situation.PAUSED))return
+            val manager=getSystemService(NotificationManager::class.java)
+            if(manager.activeNotifications.none { it.id==7 && it.tag==null && it.notification.channelId==CHANNEL })return
+            displayed=null
+            updateNotification()
+        }
+        fun end() { main.removeCallbacks(this);unregisterReceiver(this) }
+    }
+    private var renewal:Renewal?=null
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -47,6 +82,12 @@ class RecordingRecoveryService : Service() {
         } catch (_:Exception) { client.recoveryRefused();stopSelf();return }
         // From here on this notification names the state; an alert of its own would say the same a second time.
         running=this;RecorderAlerts.hide(this)
+        if(Build.VERSION.SDK_INT>=34 && app.klipino.ui.BackgroundSettings.xiaomi) {
+            val receiver=Renewal()
+            registerReceiver(receiver,IntentFilter(Intent.ACTION_SCREEN_ON),Context.RECEIVER_NOT_EXPORTED)
+            renewal=receiver
+            receiver.arm()
+        }
         client.addListener(changed);client.setRecoveryActive(true)
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
@@ -78,10 +119,26 @@ class RecordingRecoveryService : Service() {
             val date=NotificationDateFormat.format(AppSettings(this).notificationDatePattern)
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipboardPayload.text(getString(R.string.app_name),date))
         }
+        else if(intent?.action==COPY_PREVIOUS)copyPrevious()
         else if(intent?.action==REFRESH) { displayed=null;updateNotification() }
         else if(!client.initialized)return START_STICKY
         else if(!client.recoveryAllowed()){stopSelf();return START_NOT_STICKY}
         return if(client.shouldStopRecovery())START_NOT_STICKY else START_STICKY
+    }
+    private fun copyPrevious() {
+        fun message(id:Int)=android.widget.Toast.makeText(this,id,android.widget.Toast.LENGTH_SHORT).show()
+        fun locked()=getSystemService(KeyguardManager::class.java).isKeyguardLocked || AppLock.locked(this)
+        if(locked())return message(R.string.locked_title)
+        client.command({ it.previousText() }) { result ->
+            if(running!==this || NoticeButton.COPY_PREVIOUS !in AppSettings(this).notificationActions)return@command
+            val text=result.getString("text")
+            if(locked())message(R.string.locked_title)
+            else if(!result.getBoolean("ok"))message(R.string.copy_failed_title)
+            else if(text==null)message(R.string.previous_unavailable)
+            else try {
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipboardPayload.text(getString(R.string.app_name),text))
+            } catch (_:Exception) { message(R.string.copy_failed_title) }
+        }
     }
     /** Confirmed only when the recorder reports the state that was asked for. Returns whether it was. */
     private fun answered(result:android.os.Bundle,from:Situation,paused:Boolean,failed:Int):Boolean {
@@ -113,7 +170,17 @@ class RecordingRecoveryService : Service() {
                     .setAction(app.klipino.ui.PickerActivity.ACTION_QUICK_COPY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
             // Stop ends the waiting too: after it nothing is shown, in the shade or as an alert, because the person did it.
-            NoticeButton.STOP->builder.addAction(Notification.Action.Builder(null,getString(R.string.stop_recorder),stop).build())
+            NoticeButton.STOP->builder.addAction(Notification.Action.Builder(null,getString(R.string.notice_stop),stop).build())
+            NoticeButton.NEW_KLIP,NoticeButton.SEARCH->{
+                val note=button==NoticeButton.NEW_KLIP
+                val intent=Intent(this,MainActivity::class.java).setAction(if(note)MainActivity.ACTION_NEW_NOTE else MainActivity.ACTION_SEARCH)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                builder.addAction(Notification.Action.Builder(null,getString(if(note)R.string.new_klip else R.string.picker_search),
+                    PendingIntent.getActivity(this,15,intent,PendingIntent.FLAG_IMMUTABLE)).build())
+            }
+            NoticeButton.COPY_PREVIOUS->builder.addAction(Notification.Action.Builder(null,getString(R.string.copy_previous),
+                PendingIntent.getService(this,16,Intent(this,RecordingRecoveryService::class.java).setAction(COPY_PREVIOUS),
+                    PendingIntent.FLAG_IMMUTABLE)).build())
             NoticeButton.COPY_DATE->builder.addAction(Notification.Action.Builder(null,getString(R.string.copy_date),
                 PendingIntent.getService(this,14,Intent(this,RecordingRecoveryService::class.java).setAction(COPY_DATE),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
@@ -129,11 +196,13 @@ class RecordingRecoveryService : Service() {
         // Clipboard changes do not change this notification; avoid Android dropping a real state change.
         if(next==displayed && !sound)return
         getSystemService(NotificationManager::class.java).notify(7,notification(state,sound))
-        displayed=next
+        displayed=next;renewal?.arm()
     }
-    override fun onDestroy() { if(running===this)running=null;client.removeListener(changed);client.setRecoveryActive(false);super.onDestroy() }
+    override fun onDestroy() { renewal?.end();if(running===this)running=null;client.removeListener(changed);client.setRecoveryActive(false);super.onDestroy() }
     override fun onBind(intent:Intent?):IBinder?=null
     companion object {
+        private const val RENEW_MS=5*60*60*1000L
+        private const val COPY_PREVIOUS="app.klipino.COPY_PREVIOUS"
         const val CHANNEL="recording_recovery";const val STOP="app.klipino.STOP_RECORDER";const val RESUME="app.klipino.RESUME_RECORDER";const val PAUSE="app.klipino.PAUSE_RECORDER";const val COPY_DATE="app.klipino.COPY_DATE";const val REFRESH="app.klipino.REFRESH_NOTICE"
         /** The service whose notification is up, if any. Main thread only. */
         private var running:RecordingRecoveryService?=null

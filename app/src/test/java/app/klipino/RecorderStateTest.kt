@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecorderStateTest {
+    @Test fun customActionsRespectOrderAndLeaveRoomForResume() {
+        val custom=listOf(NoticeButton.NEW_KLIP,NoticeButton.SEARCH,NoticeButton.COPY_PREVIOUS)
+        assertEquals(custom,noticeButtons(Situation.RECORDING,custom.reversed().toSet()))
+        assertEquals(listOf(NoticeButton.WAY_OUT)+custom.take(2),noticeButtons(Situation.PAUSED,custom.toSet()))
+        assertEquals(listOf(NoticeButton.WAY_OUT,NoticeButton.COPY_DATE,NoticeButton.SEARCH),
+            noticeButtons(Situation.PAUSED,setOf(NoticeButton.COPY_DATE,NoticeButton.SEARCH)))
+        assertEquals(emptyList<NoticeButton>(),noticeButtons(Situation.CONNECTING,custom.toSet()))
+    }
+
     @Test fun listeningIsNotVerifiedRecording() {
         assertEquals(RecorderState.LISTENING, recorderState(ConnectionStage.CONNECTED, false, true, false, false))
         assertEquals(RecorderState.RECORDING, recorderState(ConnectionStage.CONNECTED, false, true, true, false))
