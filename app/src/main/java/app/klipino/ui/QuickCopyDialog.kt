@@ -432,7 +432,8 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
             }
             if(result.encrypted) {
                 copying=true
-                ClipPasswordDialogs.unlock(context,text,result.passwordReminder,done={ plain ->
+                ClipPasswordDialogs.unlock(context,text,result.passwordReminder,done={ plain,password ->
+                    password.close()
                     copying=false
                     if(!closed && request==token && isShowing)writeCopy(id,result.copy(text=plain,encrypted=false,passwordReminder=null))
                 },cancelled={ copying=false })
@@ -469,7 +470,8 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
                 val text=result.text
                 if(text==null || client.expired(result.expiry)) { copyFailure=false;rows.removeAllViews();refresh();return@getText }
                 if(result.encrypted) {
-                    ClipPasswordDialogs.unlock(context,text,result.passwordReminder,done={ plain ->
+                    ClipPasswordDialogs.unlock(context,text,result.passwordReminder,done={ plain,password ->
+                        password.close()
                         if(!closed && copyFailure && failureId==id)showCopyFailureText(id,result,plain)
                     })
                 } else showCopyFailureText(id,result,text)

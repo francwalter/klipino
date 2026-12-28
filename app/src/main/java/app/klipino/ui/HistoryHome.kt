@@ -338,10 +338,13 @@ class HistoryHome(
         if(!chipsWanted)return
         fun add(view:View) { chips.addView(view,LinearLayout.LayoutParams(-2,-2).apply { marginEnd=ui.dp(8) }) }
         fun pick(next:DaemonClient.Filter) {
-            fun apply() { if(next!=filter) { filter=next;chipKey=null;filters(pinned,folders);filterChanged(next) } }
+            fun apply() {
+                if(next!=filter) { filter=next;chipKey=null;filters(pinned,folders);filterChanged(next) }
+                else { chipKey=null;filters(pinned,folders) }
+            }
             val folder=next.folder
             if(folder!=null && FolderLock.isLocked(ui.activity,folder)) FolderLock.authorize(ui.activity,folder) {
-                if(it)if(next==filter)filterChanged(next) else apply()
+                if(it)apply()
             }
             else apply()
         }
@@ -356,7 +359,7 @@ class HistoryHome(
         if(pinned>0 || filter.pinnedOnly)add(chip(s(R.string.filter_pinned),filter.pinnedOnly,ChipColorStore.PINNED) { pick(DaemonClient.Filter(pinnedOnly=true)) })
         val folderChips=shownFolders.map { folder -> chip(folder,filter.folder.equals(folder,ignoreCase=true),ChipColorStore.folder(folder)) { pick(DaemonClient.Filter(folder=folder)) }
             .apply {
-                background=FolderLock.watermark(context,background,folder, currentTextColor)
+                FolderLock.decorateChip(context,this,folder)
                 contentDescription=listOfNotNull(folderSpoken(context,folder)?:folder,
                     R.string.folder_lock_chip_description.takeIf { FolderLock.isConfigured(context,folder) }?.let(context::getString)).joinToString(". ")
             }.also { add(it) } }

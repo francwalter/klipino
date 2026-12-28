@@ -3,6 +3,7 @@ package app.klipino.ui
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
+import app.klipino.R
 import app.klipino.core.CONFIGURABLE_NOTICE_ACTIONS
 import app.klipino.core.DEFAULT_NOTICE_ACTIONS
 import app.klipino.core.MAX_NOTICE_ACTIONS
@@ -113,6 +114,17 @@ class AppSettings(private val context: Context) {
             require(NotificationDateFormat.isValid(value))
             prefs.edit().putString("notification_date_pattern",value).apply()
         }
+    var notificationAppPackage:String?
+        get()=try { prefs.getString("notification_app_package",null)?.takeIf { it.isNotBlank() && it.length<=255 } }
+            catch (_:ClassCastException) { null }
+        set(value) {
+            require(value==null || value.isNotBlank() && value.length<=255)
+            prefs.edit().apply { if(value==null)remove("notification_app_package") else putString("notification_app_package",value) }.apply()
+        }
+    var notificationIcon:String
+        get()=choice("notification_icon",notificationIconOptions.first().key,notificationIconOptions.map { it.key })
+        set(value) { require(value in notificationIconOptions.map { it.key });prefs.edit().putString("notification_icon",value).apply() }
+    val notificationIconOption get()=notificationIconOptions.first { it.key==notificationIcon }
     /** History and Quick copy show "Sensitive text hidden" in place of sensitive text; View still shows it. Off for a new install, see [settleHideSensitive]. */
     var hideSensitive: Boolean
         get() = flag("hide_sensitive", false)
@@ -231,6 +243,12 @@ class AppSettings(private val context: Context) {
     private fun put(key:String,value:Boolean) { prefs.edit().putBoolean(key,value).apply() }
 
     companion object {
+        data class NotificationIconOption(val key:String,val label:Int,val drawable:Int)
+        val notificationIconOptions=listOf(
+            NotificationIconOption("klipino",R.string.notification_icon_klipino,R.drawable.ic_klipino_system),
+            NotificationIconOption("clipboard",R.string.notification_icon_clipboard,R.drawable.ic_clipboard),
+            NotificationIconOption("copy",R.string.notification_icon_copy,R.drawable.ic_copy)
+        )
         val modes = listOf("system", "light", "dark")
         val lockDelays = listOf(0, 1, 5)
         val widgetChoices = listOf("all", "pinned", "recent")

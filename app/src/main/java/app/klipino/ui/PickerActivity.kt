@@ -361,7 +361,8 @@ class PickerActivity:Activity() {
             if(isDestroyed || isFinishing)return@getText
             val text=result.text
             if(result.encrypted && text!=null && !client.expired(result.expiry)) {
-                ClipPasswordDialogs.unlock(this,text,result.passwordReminder,done={ plain ->
+                ClipPasswordDialogs.unlock(this,text,result.passwordReminder,done={ plain,password ->
+                    password.close()
                     picking=false
                     if(!isDestroyed && !isFinishing)deliver(plain,result.sensitive,result.expiry,result.issue)
                 },cancelled={ picking=false })
@@ -563,7 +564,7 @@ internal object ClipViews {
                 background=RippleDrawable(ColorStateList.valueOf(context.getColor(R.color.selected)),shape(fill,dp(context,18).toFloat()),null)
                     .apply { setLayerInset(0,0,dp(context,6),0,dp(context,6)) }
                 if(filter.folder!=null) {
-                   background=FolderLock.watermark(context,background,filter.folder,ink)
+                    FolderLock.decorateChip(context,this,filter.folder)
                     contentDescription=listOfNotNull(spoken?:label,R.string.folder_lock_chip_description.takeIf { FolderLock.isConfigured(context,filter.folder) }?.let(context::getString)).joinToString(". ")
                 }
                 isClickable=true;isFocusable=true;isSelected=chosen;filterTouchesWhenObscured=true

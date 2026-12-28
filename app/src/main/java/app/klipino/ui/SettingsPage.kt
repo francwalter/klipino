@@ -16,7 +16,7 @@ import app.klipino.client.changeSensitivePolicy
 import app.klipino.core.*
 
 class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val settings:AppSettings,private val client:DaemonClient) {
-    enum class Action { LIMIT, DUPLICATES, START, STOP, TILE_ADD, APPEARANCE, BATTERY, WELCOME, SUPPORT, GUIDE, NOTIFICATIONS, NOTIFICATION_ACTIONS, TILE_MODE, MOTION, WELCOME_FREQUENCY, UPDATES, SOURCE, LICENSES, SENSITIVE_INDEFINITE, SENSITIVE_DURATION, CLIPBOARD_ACCESS_NOTICES, AGE, STORAGE, EXCLUDED, BACKUP, IMAGES, COPY_PARTS, APP_LOCK, LOCK_AFTER, FOLDER_LOCK, FOLDER_LOCK_AFTER, WIDGET, QUICK_COPY, IMAGE_SIZE, IMAGE_QUALITY, JOIN, SENSITIVE_SKIP }
+    enum class Action { LIMIT, DUPLICATES, START, STOP, TILE_ADD, APPEARANCE, BATTERY, WELCOME, SUPPORT, GUIDE, NOTIFICATIONS, NOTIFICATION_ACTIONS, NOTIFICATION_ICON, TILE_MODE, MOTION, WELCOME_FREQUENCY, UPDATES, SOURCE, LICENSES, SENSITIVE_INDEFINITE, SENSITIVE_DURATION, CLIPBOARD_ACCESS_NOTICES, AGE, STORAGE, EXCLUDED, BACKUP, IMAGES, COPY_PARTS, APP_LOCK, LOCK_AFTER, FOLDER_LOCK, FOLDER_LOCK_AFTER, WIDGET, QUICK_COPY, IMAGE_SIZE, IMAGE_QUALITY, JOIN, SENSITIVE_SKIP }
     companion object {
         val widgetLabels=listOf(R.string.widget_all,R.string.widget_pinned_only,R.string.widget_recent_only)
         /** What can stand between several items that are copied, shared or merged together, in the order it is offered. */
@@ -55,6 +55,7 @@ class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val s
         lateinit var welcome:Ui.PreferenceRow
         lateinit var tileAdd:Ui.PreferenceRow
         lateinit var quickCopy:Ui.PreferenceRow
+        lateinit var notificationIcon:Ui.PreferenceRow
         lateinit var imageQuality:Ui.PreferenceRow
         lateinit var imageSize:Ui.PreferenceRow
         lateinit var copyParts:Ui.PreferenceRow
@@ -244,6 +245,7 @@ class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val s
             // Each opens its own page of choices; what the tile opens and what Quick copy does after a pick are on the first.
             quickCopy=preference(R.string.quick_copy,Action.QUICK_COPY)
             preference(R.string.notification_actions,Action.NOTIFICATION_ACTIONS)
+            notificationIcon=preference(R.string.notification_icon,Action.NOTIFICATION_ICON)
             widget=preference(R.string.widget_shows,Action.WIDGET)
 
             // What happens when a text is copied from the app, and how a saved text is shown.
@@ -361,6 +363,7 @@ class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val s
             imageSize.summary.text=s(OptionPages.sizeLabels[AppSettings.sizes.indexOf(settings.homeImages)])
             quickCopy.summary.text=ui.activity.getString(R.string.custom_pair,s(OptionPages.quickSizeLabels[AppSettings.quickSizes.indexOf(settings.quickSize)]),
                 s(OptionPages.positionLabels[AppSettings.quickPositions.indexOf(settings.quickPosition)]).replaceFirstChar { it.lowercase() })
+            notificationIcon.summary.text=s(settings.notificationIconOption.label)
             val locking=AppLock.enabled(ui.activity,settings)
             updating=true;appLock.isChecked=locking;updating=false
             lockAfter.view.visibility=if(locking)View.VISIBLE else View.GONE

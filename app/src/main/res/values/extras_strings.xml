@@ -59,5 +59,6 @@
     <string name="clip_encrypt_failed">Could not encrypt this clip.</string>
     <string name="clip_encrypted_done">Clip encrypted.</string>
     <string name="clip_decrypt_failed">Could not decrypt this clip.</string>
+    <string name="clip_edit_not_restored">This encrypted edit could not be restored. Unlock the clip again and reapply your changes.</string>
     <string name="clip_selection_locked">Encrypted clips can only be unlocked one at a time.</string>
 </resources>

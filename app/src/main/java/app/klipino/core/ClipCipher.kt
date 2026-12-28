@@ -19,6 +19,24 @@ object ClipCipher {
     private const val ITERATIONS = 210_000
     private val random = SecureRandom()
 
+    /** Keeps an unlocked clip's password only for the edit session, and clears it when closed. */
+    class PasswordSession(password:CharArray):AutoCloseable {
+        private val lock=Any()
+        private var secret:CharArray?=password.copyOf()
+
+        fun encrypt(plainText:String):String {
+            val current=synchronized(lock) { secret?.copyOf() ?: throw IllegalStateException("PASSWORD_SESSION_CLOSED") }
+            return this@ClipCipher.encrypt(plainText,current)
+        }
+
+        override fun close() {
+            synchronized(lock) {
+                secret?.fill('\u0000')
+                secret=null
+            }
+        }
+    }
+
     fun encrypt(plainText: String, password: CharArray): String {
         if(password.isEmpty() || password.size > MAX_CLIP_PASSWORD_LENGTH) {
             password.fill('\u0000')

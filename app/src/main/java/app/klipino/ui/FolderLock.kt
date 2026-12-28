@@ -2,10 +2,10 @@ package app.klipino.ui
 
 import android.app.Activity
 import android.content.Context
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
 import android.os.SystemClock
 import android.view.Gravity
+import android.widget.TextView
 import android.widget.Toast
 import app.klipino.R
 import app.klipino.core.FolderLockPrefs
@@ -92,30 +92,24 @@ object FolderLock {
             FolderLockPrefs.encode(lockedFolders(context)))
     }
 
-    /** Draws a faint key over a folder chip without replacing its colour or ripple. */
-    fun watermark(context: Context, background: Drawable, folder: String, labelColor: Int): Drawable {
-        if (!isConfigured(context, folder)) return background
+    /** Adds a stateful lock mark to a folder chip without replacing its colour or ripple. */
+    fun decorateChip(context: Context, chip: TextView, folder: String) {
+        if (!isConfigured(context, folder)) return
         val density = context.resources.displayMetrics.density
-        val size = (32 * density).toInt()
-        val key = context.getDrawable(R.drawable.ic_key)?.mutate()?.apply {
-            setTint(context.getColor(R.color.muted))
-            alpha = 70
-        } ?: return background
-        val layers = arrayListOf(background, key)
-        if (isLocked(context, folder)) {
-            val border = android.graphics.drawable.GradientDrawable().apply {
-                setColor(android.graphics.Color.TRANSPARENT)
-                cornerRadius = 18 * density
-                setStroke((3 * density).toInt().coerceAtLeast(1), labelColor)
-            }
-            layers += border
-        }
-        return LayerDrawable(layers.toTypedArray()).apply {
+        val locked = isLocked(context, folder)
+        val size = (18 * density).toInt()
+        val inset = (8 * density).toInt()
+        val mark = requireNotNull(context.getDrawable(if (locked) R.drawable.ic_folder_lock_closed else R.drawable.ic_folder_lock_open))
+            .mutate().apply { setTint(chip.currentTextColor) }
+        val background = requireNotNull(chip.background)
+        chip.background = LayerDrawable(arrayOf(background, mark)).apply {
             setLayerWidth(1, size)
             setLayerHeight(1, size)
-            setLayerGravity(1, Gravity.CENTER)
-            if (layers.size > 2) setLayerInset(2, 0, (6 * density).toInt(), 0, (6 * density).toInt())
+            setLayerGravity(1, Gravity.END or Gravity.CENTER_VERTICAL)
+            setLayerInsetRelative(1, 0, 0, inset, 0)
         }
+        chip.setPaddingRelative(chip.paddingStart, chip.paddingTop, chip.paddingEnd + size + inset, chip.paddingBottom)
+        chip.stateDescription = context.getString(if (locked) R.string.folder_locked_state else R.string.folder_unlocked_state)
     }
 
     private const val REBUILD_MS = 3_000L

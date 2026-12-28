@@ -407,6 +407,25 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
         commit(state.copy(entries = next), mirror = true)
         return true
     }
+    /** Replaces an encrypted clip's text and title while keeping its password reminder and place. */
+    fun editEncryptedEntry(id: Long, ciphertext: String, title: String?): Boolean {
+        expire()
+        val entries = state.entries
+        val index = indexOf(entries, id)
+        if (index < 0) return false
+        val current = entries[index]
+        if (current.sensitive) throw StoreException("SENSITIVE_ENTRY_READ_ONLY")
+        if (!current.encrypted) throw StoreException("ENTRY_NOT_ENCRYPTED")
+        if (!ClipCipher.isEncryptedPayload(ciphertext)) throw StoreException("INVALID_ENCRYPTED_CLIP")
+        val updated = current.copy(text = ciphertext, title = cleanLabel(title, MAX_TITLE_LENGTH))
+        if (!updated.storable) throw StoreException("INVALID_ENCRYPTED_CLIP")
+        if (updated == current) return true
+        val next = entries.toMutableList().also { it[index] = updated }
+        requireRoom(next)
+        if (limited(state.copy(entries = next)).entries.size != next.size) throw StoreException("HISTORY_STORAGE_FULL")
+        commit(state.copy(entries = next), mirror = true)
+        return true
+    }
     /** Moving between folders keeps an entry protected; taking it out of its folder is [setPinnedMany]'s unpinning for folders. */
     fun moveToFolder(ids: Collection<Long>, folder: String?): Int {
         val label = cleanLabel(folder, MAX_FOLDER_LENGTH)

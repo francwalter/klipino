@@ -11,7 +11,7 @@ android {
         minSdk = 30
         targetSdk = 37
         versionCode = 22
-        versionName = "2.0.1"
+        versionName = "2.0.2"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         manifestPlaceholders["tileLabel"] = "@string/tile_name"
         testInstrumentationRunner = "app.klipino.UiSmokeInstrumentation"

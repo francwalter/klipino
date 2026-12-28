@@ -21,6 +21,7 @@ import app.klipino.R
 import app.klipino.client.DaemonClient
 import app.klipino.client.ImageProvider
 import app.klipino.client.ImageStore
+import app.klipino.client.RecorderAlerts
 import app.klipino.client.changeSensitivePolicy
 import app.klipino.core.*
 import app.klipino.ipc.IClipboardDaemon
@@ -92,6 +93,12 @@ class MainActivity:Activity() {
     private var editor:EntryEditor?=null
     private var focusId=-1L
     private var focusCount=0
+    private var previewPasswordSession:ClipCipher.PasswordSession?=null
+    private var encryptedEditSession:ClipCipher.PasswordSession?=null
+    private var encryptedSaveGeneration=0L
+    private var encryptedSavePending=false
+    private data class RetainedEncryptedEditor(
+        val draft:EntryEditor.Draft,val changed:Boolean,val cursor:IntArray?,val password:ClipCipher.PasswordSession)
     /** Rows that match the list as shown, loaded or not. "Select all" loads the rest before it selects. */
     private var listTotal=0
     private var selectAllPending=false
@@ -111,10 +118,25 @@ class MainActivity:Activity() {
     private val searchChanged=Runnable { if(visible)refresh(reset=true) }
     private val back=if(Build.VERSION.SDK_INT>=33)OnBackInvokedCallback { backPage() } else null
     private fun s(id:Int)=getString(id)
+    private fun clearPreviewPasswordSession() {
+        previewPasswordSession?.close()
+        previewPasswordSession=null
+    }
+    private fun clearEncryptedEditSession() {
+        encryptedSaveGeneration++;encryptedSavePending=false
+        encryptedEditSession?.close()
+        encryptedEditSession=null
+    }
 
     override fun attachBaseContext(newBase:Context) { super.attachBaseContext(AppSettings.themedContext(newBase)) }
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
+        val retainedEditor=lastNonConfigurationInstance as? RetainedEncryptedEditor
+        val savedEditorId=state?.getLong("editor_id",-1L)?:-1L
+        val restoreRetainedEditor=retainedEditor?.takeIf {
+            state?.getBoolean("editor_encrypted",false)==true && it.draft.id==savedEditorId
+        }
+        if(retainedEditor!=null && restoreRetainedEditor==null)retainedEditor.password.close()
         val openHistory=intent.action==ACTION_OPEN_HISTORY
         if(openHistory)intent.action=null
         settings=AppSettings(this)
@@ -214,9 +236,21 @@ class MainActivity:Activity() {
             "settings"->showSettings()
             "quick-options","widget-options"->optionPage(state?.getString("page").orEmpty())
             "backup"-> { showPage("backup",backups.page(pages,::backPage));backups.shown() }
-            "editor"->state?.let { saved -> main.post { openEditor(EntryEditor.Draft(saved.getLong("editor_id",-1).takeIf { it>=0 },
-                saved.getString("editor_text").orEmpty(),saved.getString("editor_title"),saved.getString("editor_folder"),saved.getBoolean("editor_pinned")),
-                saved.getBoolean("editor_changed"),saved.getIntArray("editor_at")) } }
+            "editor"->state?.let { saved ->
+                val id=saved.getLong("editor_id",-1).takeIf { it>=0 }
+                if(saved.getBoolean("editor_encrypted")) {
+                    if(restoreRetainedEditor!=null)main.post {
+                        openEditor(restoreRetainedEditor.draft,restoreRetainedEditor.changed,restoreRetainedEditor.cursor,
+                            restoreRetainedEditor.password)
+                    }
+                    else if(id!=null)main.post {
+                        if(saved.getBoolean("editor_changed"))notifyUser(R.string.clip_edit_not_restored)
+                        preview(id)
+                    }
+                } else main.post { openEditor(EntryEditor.Draft(id,saved.getString("editor_text").orEmpty(),
+                    saved.getString("editor_title"),saved.getString("editor_folder"),saved.getBoolean("editor_pinned")),
+                    saved.getBoolean("editor_changed"),saved.getIntArray("editor_at")) }
+            }
         }
         if(intent.action==ACTION_NEW_NOTE) { intent.action=null;main.post { home.newNote() } }
         if(intent.action==ACTION_RECORDER_FIX) { if(app.klipino.client.RecorderAlerts.fixAsked(this,intent))leaveAsked=android.os.SystemClock.elapsedRealtime();intent.action=null }
@@ -332,7 +366,9 @@ class MainActivity:Activity() {
         loadingApps=false // its queued result was just dropped with the rest
         ImageStore.removeListener(imagesChanged)
         removeNotice()
-        if(pageKind=="preview") { previewScroll=findScroll(page)?.scrollY?:previewScroll;eraseEntryText(page) }
+        if(pageKind=="preview") {
+            previewScroll=findScroll(page)?.scrollY?:previewScroll;eraseEntryText(page);clearPreviewPasswordSession()
+        }
         dialogs.toList().forEach { it.dismiss() };menu?.dismiss();super.onStop()
     }
     override fun onSaveInstanceState(out:Bundle) {
@@ -356,13 +392,33 @@ class MainActivity:Activity() {
         out.putBoolean("reopen_appearance",reopenAppearance)
         if(pageKind=="licenses")out.putInt("licenses_scroll",findScroll(page)?.scrollY?:0)
         editor?.takeIf { pageKind=="editor" }?.current()?.let { draft ->
-            out.putLong("editor_id",draft.id?:-1);out.putString("editor_text",draft.text);out.putString("editor_title",draft.title)
-            out.putString("editor_folder",draft.folder);out.putBoolean("editor_pinned",draft.pinned)
+            out.putLong("editor_id",draft.id?:-1)
+            val encrypted=encryptedEditSession!=null
+            out.putBoolean("editor_encrypted",encrypted)
+            // Keep encrypted draft text in memory for a rotation, never in Android's saved state.
+            if(!encrypted) {
+                out.putString("editor_text",draft.text);out.putString("editor_title",draft.title)
+                out.putString("editor_folder",draft.folder);out.putBoolean("editor_pinned",draft.pinned)
+            }
             out.putBoolean("editor_changed",editor?.changed()==true);out.putIntArray("editor_at",editor?.cursor())
         }
         val anchor=restoredAnchor?:home.anchor()
         out.putLong("anchor_id",anchor.id);out.putInt("anchor_position",anchor.position);out.putInt("anchor_top",anchor.top)
         super.onSaveInstanceState(out)
+    }
+    @Deprecated("Retains the encrypted editor only across configuration changes")
+    override fun onRetainNonConfigurationInstance():Any? {
+        val password=encryptedEditSession ?: return null
+        val current=editor?.takeIf { pageKind=="editor" } ?: return null
+        encryptedSaveGeneration++;encryptedSavePending=false;encryptedEditSession=null
+        return RetainedEncryptedEditor(current.current(),current.changed(),current.cursor(),password)
+    }
+    override fun onDestroy() {
+        if(!isChangingConfigurations) {
+            clearPreviewPasswordSession()
+            clearEncryptedEditSession()
+        }
+        super.onDestroy()
     }
     private fun hideKeyboard() { getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(home.search.windowToken,0);home.search.clearFocus() }
     /** A large font leaves no room for the whole line: it says only how to select, the part that cannot be found by trying. */
@@ -1169,11 +1225,34 @@ class MainActivity:Activity() {
         }
     }
     /** [changed] carries unsaved typing across a rebuilt screen, so Back still asks before discarding it. */
-    private fun openEditor(draft:EntryEditor.Draft,changed:Boolean=false,at:IntArray?=null) {
-        if(draft.id!=null && !client.connected()) { notConnected();return }
+    private fun openEditor(draft:EntryEditor.Draft,changed:Boolean=false,at:IntArray?=null,
+        encryptedSession:ClipCipher.PasswordSession?=null) {
+        if(draft.id!=null && !client.connected() && encryptedSession==null) { notConnected();return }
+        if(encryptedEditSession!==encryptedSession)clearEncryptedEditSession()
+        encryptedEditSession=encryptedSession
         val created=EntryEditor(ui,pages,draft,::backPage,changed,{ FolderOrder(this).arrange(latest.getStringArray("folders")?.toList().orEmpty()) },
-            { title,body -> sheet(title,body) },colorSheet,at) { result,asCopy -> saveDraft(result,asCopy) }
+            { title,body -> sheet(title,body) },colorSheet,at,encrypted=encryptedSession!=null) { result,asCopy ->
+                if(encryptedSession!=null)saveEncryptedDraft(result,encryptedSession) else saveDraft(result,asCopy)
+            }
         showPage("editor",created.view);editor=created
+    }
+    private fun saveEncryptedDraft(draft:EntryEditor.Draft,session:ClipCipher.PasswordSession) {
+        val id=draft.id ?: return
+        if(!client.connected()) { notConnected();return }
+        if(encryptedSavePending)return
+        encryptedSavePending=true
+        val token=++encryptedSaveGeneration
+        Thread({
+            val ciphertext=try { session.encrypt(draft.text) } catch (_:Exception) { null }
+            main.post {
+                if(token!=encryptedSaveGeneration || encryptedEditSession!==session)return@post
+                encryptedSavePending=false
+                if(ciphertext==null) { notifyUser(R.string.clip_encrypt_failed);return@post }
+                commandFor(R.string.operation_failed,R.string.operation_body,{it.editEncryptedEntry(id,ciphertext,draft.title)}) {
+                    closePage();notifyUser(R.string.saved)
+                }
+            }
+        },"clip-edit-encryption").start()
     }
     private fun saveDraft(draft:EntryEditor.Draft,asCopy:Boolean) {
         val id=draft.id
@@ -1222,6 +1301,8 @@ class MainActivity:Activity() {
         }
     }
     private fun showPage(kind:String,view:View) {
+        if(pageKind=="preview" && kind!="preview" && kind!="editor")clearPreviewPasswordSession()
+        if(pageKind=="editor" && kind!="editor")clearEncryptedEditSession()
         navigation++
         if(pageKind=="help" && page!==helpPending) { helpScroll=findScroll(page)?.scrollY?:helpScroll;helpFocus=pages.helpPlace(page)?.takeIf { it.focused }?.key }
         if(kind!="diagnostics")diagnosticPage=null
@@ -1233,6 +1314,8 @@ class MainActivity:Activity() {
         snackbar?.bringToFront()
     }
     private fun closePage() {
+        if(pageKind=="preview")clearPreviewPasswordSession()
+        if(pageKind=="editor")clearEncryptedEditSession()
         navigation++
         if(pageKind=="help" && page!==helpPending) { helpScroll=findScroll(page)?.scrollY?:helpScroll;helpFocus=pages.helpPlace(page)?.takeIf { it.focused }?.key }
         if(page==null){pageKind="";previewId=-1;previewScroll=-1;previewExpiry=null;return}
@@ -1266,6 +1349,7 @@ class MainActivity:Activity() {
         }
     }
     private fun preview(id:Long) {
+        clearPreviewPasswordSession()
         val token=++navigation
         client.getText(id) { result ->
             if(!visible || isFinishing || isDestroyed || token!=navigation)return@getText
@@ -1274,16 +1358,18 @@ class MainActivity:Activity() {
             val text=result.text
             if(text==null || client.expired(result.expiry)){if(pageKind=="preview")closePage();notifyUser(R.string.entry_gone);return@getText}
             if(result.encrypted) {
-                ClipPasswordDialogs.unlock(this,text,result.passwordReminder,done={ plain ->
-                    if(!visible || isFinishing || isDestroyed || token!=navigation)return@unlock
-                    showPreview(id,result,plain)
+                ClipPasswordDialogs.unlock(this,text,result.passwordReminder,done={ plain,password ->
+                    if(!visible || isFinishing || isDestroyed || token!=navigation) { password.close();return@unlock }
+                    showPreview(id,result,plain,password)
                 })
                 return@getText
             }
-            showPreview(id,result,text)
+            showPreview(id,result,text,null)
         }
     }
-    private fun showPreview(id:Long,result:DaemonClient.TextResult,text:String) {
+    private fun showPreview(id:Long,result:DaemonClient.TextResult,text:String,password:ClipCipher.PasswordSession?) {
+            clearPreviewPasswordSession()
+            previewPasswordSession=password
             val restoreScroll=if(previewId==id)previewScroll else -1
             previewId=id;previewScroll=-1
             previewExpiry=result.expiry
@@ -1351,7 +1437,12 @@ class MainActivity:Activity() {
                 val tools=LinearLayout(this).apply { setPadding(0,ui.dp(8),0,0);gravity=Gravity.CENTER_VERTICAL }
                 // On a short window Copy and the tools share one row, where it leaves each tool the 56 dp it has in a full row on a
                 // narrow phone. In a window that is also narrow, as in split screen, Copy keeps its own row.
-                val toolCount=(if(result.sensitive)0 else 2)+(if(settings.qrCode)1 else 0)+2
+                val editActions=when {
+                    result.sensitive->0
+                    result.encrypted->if(previewPasswordSession!=null)1 else 0
+                    else->2
+                }
+                val toolCount=editActions+(if(settings.qrCode)1 else 0)+2
                 copyButton.measure(0,0)
                 // The room is the window less the system bars beside it (the page stands inside them) and the page's side margins.
                 val metrics=windowManager.currentWindowMetrics
@@ -1360,11 +1451,14 @@ class MainActivity:Activity() {
                 if(oneRow)tools.addView(copyButton,LinearLayout.LayoutParams(-2,-2).apply { marginEnd=ui.dp(8) }) else footer.addView(copyButton)
                 fun tool(icon:Int,label:Int,enabled:Boolean,danger:Boolean=false,action:()->Unit)=tools.addView(ui.tool(icon,s(label),enabled,danger,action),LinearLayout.LayoutParams(0,-2,1f))
                 val connected=client.connected()
-                if(!result.sensitive && !result.encrypted) {
+                if(!result.sensitive && (!result.encrypted || previewPasswordSession!=null)) {
                     tool(R.drawable.ic_edit,R.string.edit,connected) {
-                        openEditor(EntryEditor.Draft(id,text,result.title,result.folder,result.pinned),at=editStart(full,findScroll(page),firstMatch,query.length))
+                        val password=if(result.encrypted)previewPasswordSession.also { previewPasswordSession=null } else null
+                        if(result.encrypted && password==null)return@tool
+                        openEditor(EntryEditor.Draft(id,text,result.title,result.folder,result.pinned),
+                            at=editStart(full,findScroll(page),firstMatch,query.length),encryptedSession=password)
                     }
-                    tool(R.drawable.ic_pin,if(result.pinned)R.string.unpin else R.string.pin,connected) {
+                    if(!result.encrypted)tool(R.drawable.ic_pin,if(result.pinned)R.string.unpin else R.string.pin,connected) {
                         val apply={ command({it.setPinned(longArrayOf(id),!result.pinned)}) { notifyUser(if(result.pinned)R.string.unpinned_done else R.string.pinned_done);preview(id) } }
                         if(result.pinned)confirmUnprotect(longArrayOf(id),true,false,R.string.protect_unpin_title,R.string.unpin,apply) else apply()
                     }
@@ -1526,6 +1620,7 @@ class MainActivity:Activity() {
             ui.actionRow(box,s(id),enabled=enabled,danger=danger){popup.dismiss();action()}
         }
         option(if(latest.getBoolean("paused"))R.string.resume_recording else R.string.pause_recording,client.connected()){command({it.setPaused(!latest.getBoolean("paused"))})}
+        option(R.string.refresh_notification,action=client::refreshRecoveryNotice)
         option(R.string.settings,action=::showSettings)
         option(R.string.backup_export,action=::showBackups)
         option(R.string.diagnostics,action=::diagnostics)
@@ -1855,6 +1950,7 @@ class MainActivity:Activity() {
                 SettingsPage.Action.WIDGET->optionPage("widget-options")
                 SettingsPage.Action.QUICK_COPY->optionPage("quick-options")
                 SettingsPage.Action.NOTIFICATION_ACTIONS->notificationActions()
+                SettingsPage.Action.NOTIFICATION_ICON->notificationIcon()
                 SettingsPage.Action.IMAGE_SIZE->radioSheet(R.string.custom_image_size,s(R.string.custom_image_size_body),OptionPages.sizeLabels.map(::s),AppSettings.sizes.indexOf(settings.homeImages)) {
                     settings.homeImages=AppSettings.sizes[it];settingsPage?.update?.invoke(latest);loadImages()
                 }
@@ -1927,23 +2023,41 @@ class MainActivity:Activity() {
             val controls=linkedMapOf<NoticeButton,Switch>()
             var updating=false
             lateinit var dateFormat:Ui.PreferenceRow
+            lateinit var appPicker:Ui.PreferenceRow
             fun refresh() {
-                val selected=settings.notificationActions
+                var selected=settings.notificationActions
+                val appPackage=settings.notificationAppPackage
+                val appAvailable=appPackage?.let { packageManager.getLaunchIntentForPackage(it)!=null }==true
+                if(appPackage!=null && !appAvailable) {
+                    settings.notificationAppPackage=null
+                    if(NoticeButton.OPEN_APP in selected) {
+                        selected=selected-NoticeButton.OPEN_APP
+                        settings.notificationActions=selected
+                        client.refreshRecoveryNotice()
+                    }
+                }
                 updating=true
                 controls.forEach { (button,control) ->
                     control.isChecked=button in selected
-                    control.isEnabled=button in selected || selected.size<MAX_NOTICE_ACTIONS
+                    control.isEnabled=(button!=NoticeButton.OPEN_APP || appAvailable) &&
+                        (button in selected || selected.size<MAX_NOTICE_ACTIONS)
                     control.isFocusable=control.isEnabled
                 }
                 dateFormat.summary.text=settings.notificationDatePattern
                 dateFormat.view.visibility=if(NoticeButton.COPY_DATE in selected)View.VISIBLE else View.GONE
+                appPicker.summary.text=if(appAvailable) {
+                    val label=try { packageManager.getApplicationInfo(appPackage!!,0).loadLabel(packageManager).toString().trim() }
+                        catch (_:android.content.pm.PackageManager.NameNotFoundException) { appPackage!! }
+                    "$label · $appPackage"
+                } else s(R.string.notification_app_picker_none)
                 updating=false
             }
             listOf(
                 NoticeButton.PAUSE to R.string.notice_pause,
                 NoticeButton.QUICK_COPY to R.string.shortcut_quick_copy,
                 NoticeButton.STOP to R.string.stop_recorder,
-                NoticeButton.COPY_DATE to R.string.copy_date
+                NoticeButton.COPY_DATE to R.string.copy_date,
+                NoticeButton.OPEN_APP to R.string.notification_open_app
             ).forEach { (button,label) ->
                 val control=Switch(this).apply {
                     text=s(label);textSize=16f;ui.switchRoom(this,false)
@@ -1960,12 +2074,62 @@ class MainActivity:Activity() {
                 ui.styleSwitch(control)
                 box.addView(control,LinearLayout.LayoutParams(-1,-2))
                 controls[button]=control
-            }
-            dateFormat=ui.preferenceRow(box,s(R.string.notification_date_format),settings.notificationDatePattern) {
-                notificationDateFormat { dateFormat.summary.text=settings.notificationDatePattern }
+                if(button==NoticeButton.COPY_DATE)dateFormat=ui.preferenceRow(box,s(R.string.notification_date_format),settings.notificationDatePattern) {
+                    notificationDateFormat { dateFormat.summary.text=settings.notificationDatePattern }
+                }
+                if(button==NoticeButton.OPEN_APP)appPicker=ui.preferenceRow(box,s(R.string.notification_app_picker),s(R.string.notification_app_picker_none)) {
+                    notificationAppPicker { refresh() }
+                }
             }
             refresh()
             box.addView(ui.foot(ui.button(s(R.string.done)){dialog.dismiss()}))
+        }
+    }
+    private fun notificationAppPicker(onSelected:()->Unit) {
+        val apps=packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
+            .mapNotNull { resolve ->
+                val app=resolve.activityInfo ?: return@mapNotNull null
+                if(app.packageName==packageName) return@mapNotNull null
+                val label=resolve.loadLabel(packageManager).toString().trim().ifEmpty { app.packageName }
+                app.packageName to label
+            }.distinctBy { it.first }.sortedWith(compareBy({ it.second.lowercase() },{ it.first }))
+        sheet(R.string.notification_app_picker) { box,dialog ->
+            ui.paragraph(box,s(R.string.notification_app_picker_body))
+            if(apps.isEmpty())ui.paragraph(box,s(R.string.notification_app_picker_empty))
+            apps.forEach { (appPackage,label) ->
+                ui.preferenceRow(box,label,appPackage) {
+                    if(packageManager.getLaunchIntentForPackage(appPackage)==null) {
+                        dialog.dismiss();onSelected();notifyUser(R.string.notification_app_unavailable)
+                    } else {
+                        settings.notificationAppPackage=appPackage
+                        dialog.dismiss();client.refreshRecoveryNotice();onSelected()
+                    }
+                }
+            }
+            box.addView(ui.foot(ui.button(s(R.string.cancel)){dialog.dismiss()}))
+        }
+    }
+    private fun notificationIcon() {
+        sheet(R.string.notification_icon) { box,dialog ->
+            ui.paragraph(box,s(R.string.notification_icon_body))
+            val radios=RadioGroup(this)
+            AppSettings.notificationIconOptions.forEach { option ->
+                radios.addView(RadioButton(this).apply {
+                    id=View.generateViewId();tag=option.key;text=s(option.label);textSize=16f
+                    setTextColor(ui.ink);minimumHeight=ui.dp(56);isChecked=settings.notificationIcon==option.key
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(option.drawable)?.mutate()?.apply { setTint(ui.ink) },null,null,null)
+                    compoundDrawablePadding=ui.dp(16)
+                })
+            }
+            radios.setOnCheckedChangeListener { group,id ->
+                val selected=group.findViewById<RadioButton>(id).tag as String
+                if(selected==settings.notificationIcon)return@setOnCheckedChangeListener
+                settings.notificationIcon=selected
+                client.refreshRecoveryNotice()
+                RecorderAlerts.follow(this,client.situation(latest))
+                settingsPage?.update?.invoke(latest)
+            }
+            box.addView(radios);box.addView(ui.foot(ui.button(s(R.string.done)){dialog.dismiss()}))
         }
     }
     private fun notificationDateFormat(onSaved:()->Unit) {

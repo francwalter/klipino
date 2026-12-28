@@ -46,5 +46,6 @@ interface IClipboardDaemon {
     Bundle restoreSettings(int limit, int duplicateMode, boolean captureSensitive, boolean autoDelete, int sensitiveMinutes, int maxAgeDays, int storageMb, int cleanFlags, in String[] excludedApps) = 39;
     Bundle viewExcluding(String query, int offset, int count, int flags, @nullable String folder, in String[] excludedFolders) = 40;
     Bundle encryptEntry(long id, String ciphertext, @nullable String reminder) = 41;
+    Bundle editEncryptedEntry(long id, String ciphertext, @nullable String title) = 42;
     void destroy() = 16777114;
 }

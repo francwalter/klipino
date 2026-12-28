@@ -75,7 +75,8 @@ object ClipPasswordDialogs {
         password.requestFocus()
     }
 
-    fun unlock(activity: Context, ciphertext: String, reminder: String?, done: (String) -> Unit, cancelled: () -> Unit = {}) {
+    fun unlock(activity: Context, ciphertext: String, reminder: String?,
+        done: (String,ClipCipher.PasswordSession) -> Unit,cancelled: () -> Unit = {}) {
         val password = field(activity, R.string.clip_password, MAX_CLIP_PASSWORD_LENGTH, true)
         val reminderText = TextView(activity).apply {
             visibility = View.GONE
@@ -101,6 +102,7 @@ object ClipPasswordDialogs {
                 button.isEnabled = false
                 val secret = password.text.toString().toCharArray()
                 Thread({
+                    val session=ClipCipher.PasswordSession(secret)
                     var plain: String? = null
                     var wrong = false
                     try {
@@ -109,17 +111,20 @@ object ClipPasswordDialogs {
                         wrong = true
                     } catch (_: Exception) {
                         // A malformed saved envelope is not a password failure.
+                    } finally {
+                        secret.fill('\u0000')
                     }
                     Handler(Looper.getMainLooper()).post {
-                        if (!dialog.isShowing) return@post
+                        if (!dialog.isShowing) { session.close();return@post }
                         button.isEnabled = true
                         password.setText("")
                         when {
                             plain != null -> {
                                 dialog.dismiss()
-                                done(plain!!)
+                                done(plain!!,session)
                             }
                             wrong -> {
+                                session.close()
                                 failures++
                                 Toast.makeText(activity, R.string.clip_wrong_password, Toast.LENGTH_SHORT).show()
                                 if (failures >= 3) {
@@ -132,6 +137,7 @@ object ClipPasswordDialogs {
                                 }
                             }
                             else -> {
+                                session.close()
                                 Toast.makeText(activity, R.string.clip_decrypt_failed, Toast.LENGTH_LONG).show()
                                 dialog.dismiss()
                             }

@@ -57,6 +57,7 @@
     <string name="setup_help">Setup guide</string>
     <string name="pause_recording">Pause recording</string>
     <string name="resume_recording">Resume recording</string>
+    <string name="refresh_notification">Refresh notification</string>
     <string name="history_limit">History limit</string>
     <string name="add_tile_menu">Add the Klipino tile</string>
     <string name="connection_test">Connection test</string>

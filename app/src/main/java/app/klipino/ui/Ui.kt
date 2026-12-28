@@ -114,7 +114,7 @@ class Ui(val activity: Activity) {
          * view, so the row itself has to reach the edges. */
         fun row(row:View) {
             row.setPaddingRelative(row.paddingStart+dp(GROUP_INSET),row.paddingTop,row.paddingEnd+dp(GROUP_INSET),row.paddingBottom)
-            (row.layoutParams as MarginLayoutParams).apply { marginStart=-dp(GROUP_INSET);marginEnd=-dp(GROUP_INSET) }
+            row.layoutParams=(row.layoutParams as MarginLayoutParams).apply { marginStart=-dp(GROUP_INSET);marginEnd=-dp(GROUP_INSET) }
             // A switch would narrow its own highlight to a round halo at the thumb. Its row is highlighted here instead ([onDraw]),
             // across the surface and over its description, as a preference row and its summary are.
             if(row is Switch)row.defaultFocusHighlightEnabled=false

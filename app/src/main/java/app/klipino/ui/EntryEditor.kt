@@ -24,7 +24,7 @@ import app.klipino.core.utf8Length
  */
 class EntryEditor(private val ui:Ui,pages:DetailPages,private val original:Draft,back:()->Unit,private val alreadyChanged:Boolean=false,
     private val folders:()->List<String> ={ emptyList() },private val sheet:((Int,(LinearLayout,Dialog)->Unit)->Unit)?=null,
-    private val colors:ChipColorSheet?=null,at:IntArray?=null,save:(Draft,Boolean)->Unit) {
+    private val colors:ChipColorSheet?=null,at:IntArray?=null,private val encrypted:Boolean=false,save:(Draft,Boolean)->Unit) {
     /** [id] is null for a new entry. */
     data class Draft(val id:Long?,val text:String,val title:String?,val folder:String?,val pinned:Boolean)
     private fun s(id:Int)=ui.activity.getString(id)
@@ -81,8 +81,8 @@ class EntryEditor(private val ui:Ui,pages:DetailPages,private val original:Draft
             }
         }
         val bodyNote=ui.fieldNote(body);content.addView(bodyNote)
-        if(sheet!=null || original.id==null)content.addView(ui.space(8))
-        if(sheet!=null) {
+        if((sheet!=null && !encrypted) || original.id==null)content.addView(ui.space(8))
+        if(sheet!=null && !encrypted) {
             // As high as "Keep pinned" and in the same type: its name on one side, what is chosen on the other.
             val row=LinearLayout(ui.activity).apply {
                 gravity=Gravity.CENTER_VERTICAL;minimumHeight=ui.dp(52);setPadding(0,ui.dp(8),0,ui.dp(8));background=ui.rowRipple()
@@ -108,7 +108,7 @@ class EntryEditor(private val ui:Ui,pages:DetailPages,private val original:Draft
             content.addView(ui.divider())
         }
         // A new text and a saved one are asked the same things: title, text, folder, and whether it stays pinned.
-        pin=Switch(ui.activity).apply {
+        if(!encrypted)pin=Switch(ui.activity).apply {
             text=s(R.string.keep_pinned);textSize=16f;minimumHeight=ui.dp(52);isChecked=original.pinned
             setPadding(0,ui.dp(8),0,ui.dp(8))
         }.also { ui.styleSwitch(it);content.addView(it,LinearLayout.LayoutParams(-1,-2)) }
@@ -118,7 +118,7 @@ class EntryEditor(private val ui:Ui,pages:DetailPages,private val original:Draft
             if(utf8Length(text)>MAX_TEXT_BYTES) { ui.fault(bodyNote,body,s(R.string.note_too_long));return }
             save(current(),copy)
         }
-        val copy=if(original.id!=null)ui.button(s(R.string.save_copy),tonal=!compact) { submit(true) } else null
+        val copy=if(original.id!=null && !encrypted)ui.button(s(R.string.save_copy),tonal=!compact) { submit(true) } else null
         val save=ui.button(s(R.string.save),primary=true) { submit(false) }
         if(compact) { copy?.let { bar.addView(it) };bar.addView(save,LinearLayout.LayoutParams(-2,-2).apply { marginStart=ui.dp(4) }) }
         else {

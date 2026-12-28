@@ -524,6 +524,9 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     override fun encryptEntry(id:Long,ciphertext:String,reminder:String?):Bundle { requireOwner();return serial {
         if(!repo().encryptEntry(id,ciphertext,reminder))failure("ENTRY_MISSING") else { notifyChanged();statusInternal() }
     } }
+    override fun editEncryptedEntry(id:Long,ciphertext:String,title:String?):Bundle { requireOwner();return serial {
+        if(!repo().editEncryptedEntry(id,ciphertext,title))failure("ENTRY_MISSING") else { notifyChanged();statusInternal() }
+    } }
     override fun addNote(text:String,title:String?,folder:String?,pinned:Boolean):Bundle { requireOwner();return serial {
         // Shared text gets the same cleanup as copies; typed notes are kept exactly.
         val saved=if(pinned || title!=null) text else TextCleanup.apply(text,repo().state.cleanFlags)
@@ -665,7 +668,8 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
         /** How long a start may take before the app is told it is still going on. */
         const val ATTACH_SECONDS=90L
         /** Answers that leave the history exactly as it was. */
-        val REFUSALS=setOf("HISTORY_STORAGE_FULL","IMPORT_TOO_LARGE","EDIT_NO_ROOM","NOTE_NO_ROOM","NOTE_TEXT_SAVED")
+        val REFUSALS=setOf("HISTORY_STORAGE_FULL","IMPORT_TOO_LARGE","EDIT_NO_ROOM","NOTE_NO_ROOM","NOTE_TEXT_SAVED",
+            "ENTRY_NOT_ENCRYPTED","INVALID_ENCRYPTED_CLIP")
         const val MAX_BULK=100_000
         /** Long enough for the picker's window to hand focus back. */
         const val PASTE_DELAY_MS=250L
