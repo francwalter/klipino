@@ -40,6 +40,18 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
+      - name: Build the plain-text sitemap
+        working-directory: website
+        shell: python
+        run: |
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          pages = ElementTree.parse("sitemap.xml").findall("{*}url")
+          urls = [page.findtext("{*}loc") for page in pages]
+          assert pages and all(url and url.startswith("https://") for url in urls)
+          Path("sitemap.txt").write_text("\n".join(urls) + "\n", encoding="utf-8")
+
       - name: Add Markdown downloads for the guides
         continue-on-error: true
         run: python3 tools/ci/guide-markdown.py website

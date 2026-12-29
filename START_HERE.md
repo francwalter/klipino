@@ -1,6 +1,6 @@
 # Start here
 
-**Klipino 2.0.1, code 22, Android 11+.** Klipino was named ClipHistory (app id app.cliphistory) until version 1.4.9. Klipino 2.0.1 updates 2.0.0 in place. Klipino uses `app.klipino` and installs separately from ClipHistory.
+**Klipino 2.1.0, code 23, Android 11+.** Klipino was named ClipHistory (app id app.cliphistory) until version 1.4.9. Klipino 2.1.0 updates 2.0.0 and 2.0.1 in place. Klipino uses `app.klipino` and installs separately from ClipHistory.
 
 Use the signed release from https://github.com/saroo98/klipino/releases. See `VERIFICATION.md` for current build and device evidence. The source archive includes no private signing key.
 
@@ -32,7 +32,7 @@ After a restart, unlock the phone and check whether Shizuku is running. Start on
 
 Screenshots and screen recording are allowed by default. Turn on **Block screenshots** to block them. Recents hiding can be controlled separately on Android 13+; on Android 11–12 it follows screenshot blocking. Version 1.3 migrates saved history to v2, so downgrading to older releases is unsupported. Update with the same signer without uninstalling to preserve history.
 
-Version 1.4 encrypts saved history and migrates it to v3. Allow Shizuku during the first conversion so the previous writer can be stopped safely. Do not downgrade afterward. **Settings → Privacy** controls source-marked sensitive text. Such text, like a password, is saved by default, shown with a lock and found by search. **Hide sensitive text**, **Exclude sensitive text from search** and **Auto-delete sensitive text** change that, and **Skip passwords and other sensitive text** stops saving it; all four are off on a new install. Encryption is always enabled.
+Version 1.4 encrypts saved history and migrates it to v3. Allow Shizuku during the first conversion so the previous writer can be stopped safely. Do not downgrade afterward. **Settings → Privacy** controls source-marked sensitive text. On a new install, sensitive text appears in history and search results with a lock icon. **Hide sensitive text**, **Exclude sensitive text from search** and **Auto-delete sensitive text** change that, and **Skip passwords and other sensitive text** stops saving it; all four are off on a new install. Encryption is always enabled.
 
 For future Android apps, follow the [complete F-Droid guide](docs/F_DROID_ANDROID_GUIDE.md).
 

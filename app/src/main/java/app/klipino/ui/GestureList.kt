@@ -130,6 +130,12 @@ class GestureList(private val ui:Ui):ListView(ui.activity) {
             }
         }
         if(ignoring)return true
+        // Android can cancel the long-pressed row on its next move. Keep small moves
+        // here so the list can still intercept when a slow drag crosses the threshold.
+        if(held!=null && event.actionMasked==MotionEvent.ACTION_MOVE) {
+            val index=event.findPointerIndex(pointer)
+            if(index>=0 && hypot(event.getX(index)-holdX,event.getY(index)+shifted-holdY)<=slop)return true
+        }
         if(shifted==0f)return super.dispatchTouchEvent(event)
         event.offsetLocation(0f,shifted)
         try { return super.dispatchTouchEvent(event) } finally { event.offsetLocation(0f,-shifted) }
@@ -146,7 +152,6 @@ class GestureList(private val ui:Ui):ListView(ui.activity) {
                     lastX=event.getX(index);lastY=event.getY(index)
                     val id=held
                     if(id!=null) {
-                        if(hypot(lastX-holdX,lastY-holdY)<=slop)return false
                         held=null;decided=true
                         if(lift(id))return true
                     } else if(!decided && (abs(lastX-downX)>slop || abs(lastY-downY)>slop)) {
@@ -279,7 +284,7 @@ class GestureList(private val ui:Ui):ListView(ui.activity) {
             measure(MeasureSpec.makeMeasureSpec(view.width,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(view.height,MeasureSpec.EXACTLY))
             layout(view.left,0,view.right,view.height);translationY=view.top.toFloat()
         }
-        overlay.add(made);card=made;grip=lastY-view.top
+        overlay.add(made);card=made;grip=holdY-view.top
         list.pickUp(id);view.alpha=0f
         parent?.requestDisallowInterceptTouchEvent(true)
         tick(LIFT)

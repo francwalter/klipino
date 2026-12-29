@@ -1573,11 +1573,19 @@ class FeatureChecks(private val test:Instrumentation,private val arguments:Bundl
             activity.dispatchTouchEvent(event);event.recycle()
         }
         // Holds the first row and carries it over the next two; the last touch is left to [end].
-        fun carry(end:(Long,Float,Float)->Unit) {
+        fun carry(slowStart:Boolean=false,end:(Long,Float,Float)->Unit) {
             val (x,from)=at(0);val to=at(2,down=.8f).second
             val time=SystemClock.uptimeMillis()
             main { touch(time,MotionEvent.ACTION_DOWN,x,from) }
             SystemClock.sleep(ViewConfiguration.getLongPressTimeout()+300L)
+            if(slowStart) {
+                val slop=ViewConfiguration.get(context).scaledTouchSlop
+                for(step in 1..3) {
+                    main { touch(time,MotionEvent.ACTION_MOVE,x,from+slop*step/4f) }
+                    SystemClock.sleep(20)
+                }
+                main { checkThat(adapter.selected.singleOrNull()==original.first().id && !adapter.busy,"A small movement keeps the held row selected") }
+            }
             main { touch(time,MotionEvent.ACTION_MOVE,x,from+ViewConfiguration.get(context).scaledTouchSlop*2f) }
             for(step in 1..10) { SystemClock.sleep(20);main { touch(time,MotionEvent.ACTION_MOVE,x,from+(to-from)*step/10) } }
             SystemClock.sleep(150)
@@ -1606,6 +1614,9 @@ class FeatureChecks(private val test:Instrumentation,private val arguments:Bundl
                 }
                 reset()
             }
+            carry(slowStart=true) { time,x,y -> main { touch(time,MotionEvent.ACTION_UP,x,y) } }
+            await("A slow start still moves the held row") { moves.singleOrNull()==original.first().id }
+            reset()
             // The selection actions take room from the bottom of the list.
             run {
                 val many=List(24) { original.first().copy(id=100L-it,sensitive=it==23) }

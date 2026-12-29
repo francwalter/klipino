@@ -334,7 +334,7 @@ Phones, final build, each recorder stopped in Settings and started again after t
 
 ## 1.5.0 privacy defaults (2026-12-17)
 
-Passwords and other text that apps mark as private are saved by default, and screenshots are allowed by default; "Skip passwords and other sensitive text" and "Block screenshots" turn them off. Debug builds of 1.5.0, Android 14 emulator only.
+On a new install, both "Skip passwords and other sensitive text" and "Block screenshots" are off. Klipino keeps marked text in encrypted history and allows screenshots. Debug builds of 1.5.0, Android 14 emulator only.
 
 - Fresh install: a marked copy was saved, shown as "Sensitive text · hidden" in the list and in Quick copy, and its full-text page said "Deleted in 5 minutes". `screencap` of the main window, Quick copy and the welcome sheet showed the app. With skipping on, the saved one was deleted and the next marked copy was skipped ("1 private copy skipped"); with blocking on, `screencap` of all three came back empty and the main window had FLAG_SECURE.
 - Upgrade from the build before, settings never touched: screenshots allowed afterwards (nothing was stored); skipping stayed on, because that build stored "don't save" in the history.

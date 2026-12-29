@@ -47,5 +47,6 @@ interface IClipboardDaemon {
     Bundle viewExcluding(String query, int offset, int count, int flags, @nullable String folder, in String[] excludedFolders) = 40;
     Bundle encryptEntry(long id, String ciphertext, @nullable String reminder) = 41;
     Bundle editEncryptedEntry(long id, String ciphertext, @nullable String title) = 42;
+    Bundle previousText() = 43;
     void destroy() = 16777114;
 }

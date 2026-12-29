@@ -1,0 +1,33 @@
+/* Keep each keyboard above its column while the feature list scrolls. */
+.chapters .key { margin: 0; font-size: 15px; font-weight: 600; }
+.key span + span { margin-left: 1em; }
+.reading .compare { border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.compare thead { position: sticky; top: 65px; z-index: 1; }
+.compare thead th:first-child { border-top-left-radius: 12px; }
+.compare thead th:last-child { border-top-right-radius: 12px; }
+.compare tr > * { padding: 13px 5px; text-align: center; vertical-align: middle; }
+.compare th:first-child { width: 39%; text-align: left; padding-left: 14px; }
+.compare tbody th { font-weight: 450; }
+.compare tr > :nth-child(2) { background: color-mix(in srgb, var(--accent) 9%, var(--canvas)); }
+.compare thead th:nth-child(2) { color: var(--on-accent); background: var(--accent); }
+.compare td { font-size: 16px; }
+.compare td [aria-label="Not documented"] { font-size: .8em; }
+@media (hover: hover) {
+  .compare tbody tr:hover { background: var(--surface-2); }
+  .compare tbody tr:hover td:nth-child(2) { background: var(--selected); }
+}
+@media (max-width: 620px) {
+  .reading .compare { font-size: 13px; }
+  .compare tr > * { padding: 11px 1px; }
+  .compare th:first-child { width: 34%; padding: 11px 4px; overflow-wrap: anywhere; }
+  .compare thead th { font-size: clamp(11px, 2.75vw, 13px); letter-spacing: -.025em; }
+  .compare td { font-size: 14px; }
+}
+@media (max-width: 380px) {
+  .reading .compare { margin-inline: -14px; width: calc(100% + 28px); }
+  .compare th:first-child { width: 31%; }
+  .key span + span { margin-left: .25em; }
+}
+@media (max-width: 359px) {
+  .compare thead { top: 57px; }
+}

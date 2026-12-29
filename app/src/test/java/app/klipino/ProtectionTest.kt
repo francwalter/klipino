@@ -35,6 +35,20 @@ class ProtectionTest {
     }
     private fun List<Entry>.kinds() = groupingBy { it.text[0] }.eachCount()
 
+    @Test fun previousTextUsesTimeAndNeverFallsThroughASensitiveEntry() {
+        val repo = Store().open()
+        assertNull(repo.previousText())
+        repo.capture("first", 1)
+        assertNull(repo.previousText())
+        repo.capture("second".repeat(200), 2)
+        repo.capture("third", 3)
+        repo.moveEntry(1, 3)
+        assertEquals("second".repeat(200), repo.previousText())
+        repo.capture("private", 4, sensitive = true)
+        repo.capture("latest", 5)
+        assertNull(repo.previousText())
+    }
+
     @Test fun freshInstallsKeepFiveThousandAndASavedLimitStays() {
         assertEquals(5_000, DEFAULT_LIMIT)
         assertEquals(5_000, Snapshot().limit)

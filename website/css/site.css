@@ -125,9 +125,13 @@ p { text-wrap: pretty; }
 .link-strong { font-weight: 600; }
 .actions .button { padding-inline: 18px; }
 .actions svg { flex: none; }
+/* The official badge includes a transparent margin on all four sides. */
+.fdroid { display: grid; place-items: center; width: 178px; height: 52px; border-radius: 7px; overflow: hidden; }
+.fdroid img { max-width: none; margin: -14px; }
+.fdroid:hover { filter: brightness(1.08); }
 @media (max-width: 440px) {
-  .actions { display: grid; grid-template-columns: 1fr; gap: 8px; }
-  .actions .button { min-height: 48px; }
+  .actions { display: grid; grid-template-columns: 178px; justify-content: center; gap: 8px; }
+  .actions .button { min-height: 48px; padding-inline: 10px; }
 }
 
 .demo { display: flex; flex-direction: column; align-items: center; }
@@ -507,7 +511,7 @@ html { scrollbar-gutter: stable; }
 @media (min-width: 481px) and (max-width: 699px) {
   .hero .demo { align-items: center; }
 }
-/* Keep both actions together above the phone, even at 320px. */
+/* Keep the downloads together above the phone, even at 320px. */
 @media (max-width: 359px) {
   .hero { padding-top: 16px; }
   .hero h1 { font-size: 28px; }

@@ -367,7 +367,10 @@ class Backups(
         val app=activity.applicationContext
         val list=loaded.entries
         background {
+            val prefs=loaded.settings?.let { AppSettings(app) }
+            val actionsBefore=prefs?.notificationActions
             val local=loaded.settings?.let { try { SettingsBackup.restoreLocal(app,it,loaded.images) } catch (_:Exception) { null } }
+            if(actionsBefore!=prefs?.notificationActions)main.post { client.refreshRecoveryNotice() }
             main.post { restoreImages(loaded) { images,gone,damaged ->
                 // A restore brings the colours of its chips. One that fails brings nothing.
                 fun colors() { if(!loaded.colors.isEmpty) { ChipColorStore(activity).restore(loaded.colors);colorsChanged() } }

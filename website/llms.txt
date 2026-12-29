@@ -2,11 +2,11 @@
 
 > Klipino (app.klipino) is a free, open-source clipboard history manager for Android 11 and newer, in the phone's main profile. It keeps the text and pictures you copy, encrypted on the phone, and has no internet permission. To record in the background it needs a helper app: Shizuku-Next (recommended), Shizuku or a compatible app, or Sui on a rooted phone. Root is not needed.
 
-[Download the latest stable APK](https://github.com/saroo98/klipino/releases/latest/download/Klipino.apk) or see the [releases on GitHub](https://github.com/saroo98/klipino/releases). Klipino installs separately from ClipHistory 1.4.9. Keep ClipHistory installed while you [move important entries one at a time](https://github.com/saroo98/klipino#formerly-cliphistory). There is no automatic transfer.
+[Get Klipino on F-Droid](https://f-droid.org/en/packages/app.klipino/), [download the latest stable APK](https://github.com/saroo98/klipino/releases/latest/download/Klipino.apk) or see the [releases on GitHub](https://github.com/saroo98/klipino/releases). Klipino installs separately from ClipHistory 1.4.9. Keep ClipHistory installed while you [move important entries one at a time](https://github.com/saroo98/klipino#formerly-cliphistory). There is no automatic transfer.
 
 It works with any keyboard. Open Quick copy from the Quick Settings tile, notification or app icon to copy a saved entry. With the recorder connected, it can also paste into compatible fields. The text selection menu can replace selected words. The home screen widget copies with one tap.
 
-You can search saved texts, give them titles, pin them and file them in folders. The history limit starts at 5,000 texts. Pinned and filed texts are exempt from it. Text that an app marks as sensitive, such as a password, is saved and marked with a lock. Settings let you hide it, leave it out of search, delete it after a set time or skip it. Any sensitive text deletion timer still applies in folders. The widget and notifications never show sensitive text. Full backups are encrypted with your password and carry your history and settings to a new phone. You can search Settings by name. The code is under the GNU General Public License, version 3 only.
+You can search saved texts, give them titles, pin them and file them in folders. The history limit starts at 5,000 texts. Pinned and filed texts are exempt from it. Klipino encrypts clipboard history locally using AES-256-GCM and Android Keystore. On a new install, sensitive text appears in history and search results with a lock icon. In Settings → Privacy, you can hide it, exclude it from search, set a deletion timer or skip it entirely. No internet permission, telemetry or cloud storage. Any sensitive text deletion timer still applies in folders. The widget and notifications never show sensitive text. Full backups are encrypted with your password and carry your history and settings to a new phone. You can search Settings by name. The code is under the GNU General Public License, version 3 only.
 
 ## On the website
 
@@ -41,6 +41,7 @@ You can search saved texts, give them titles, pin them and file them in folders.
 - [Why has Klipino stopped recording?](https://saroo98.github.io/klipino/guides/troubleshooting/)
 - [Android clipboard history not updating? How to fix Klipino and Shizuku-Next](https://saroo98.github.io/klipino/guides/android-clipboard-not-updating/)
 - [Which phones and Android versions support Klipino?](https://saroo98.github.io/klipino/guides/compatibility/)
+- [Best Clipboard Managers for Android (2027)](https://saroo98.github.io/klipino/guides/best-clipboard-manager-android/)
 - [Which clipboard should I use on Android?](https://saroo98.github.io/klipino/guides/choose-android-clipboard/)
 - [Gboard Clipboard vs Klipino](https://saroo98.github.io/klipino/guides/gboard-comparison/)
 - [Samsung Clipboard vs Klipino](https://saroo98.github.io/klipino/guides/samsung-comparison/)

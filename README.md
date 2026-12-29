@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="https://github.com/saroo98/klipino/releases/latest/download/Klipino.apk"><img src="docs/readme/download.svg" height="48" alt="Download the latest Klipino APK for Android 11 or newer"></a>
-  &nbsp;
+  <a href="https://f-droid.org/en/packages/app.klipino/"><img src="website/img/get-it-on-f-droid.svg" height="73" alt="Get Klipino on F-Droid"></a>
   <a href="https://saroo98.github.io/klipino/#demo"><img src="docs/readme/demo.svg" height="48" alt="Try the interactive demo"></a>
 </p>
 
@@ -127,6 +127,7 @@ Search Settings for a word like **widget**, **colour** or **updates**. Tap a res
 | History | How many entries to keep: 50 to unlimited, 5,000 on a new install. Delete after a day, a week, a month, three months, a year, or never. A storage limit, up to 128 MB. Pinned entries and entries in folders don't count towards these limits and are never deleted by them. One entry per exact text, or skip only repeats in a row. Tidy extra spaces and blank lines. Remove tracking tags like utm_source from the links Klipino saves; the clipboard keeps the original link until you copy the cleaned one from history or Quick copy. Apps you never record from. |
 | Copying | Go back to the previous app after copying. What goes between several items: an empty line, a new line, bullets, dashes, numbers, commas or spaces. |
 | Chips | A colour for All, Pinned and each folder: the default look, one of nine colours, or your own hue and intensity. Hold a chip to change it, or pick the colour when you create a folder. |
+| Notification actions | Choose up to three buttons in **Quick access**. Keep Pause, Quick copy and Stop or swap in Copy date, New Klip, Search or Copy previous. You can choose the date format. |
 | Quick copy | Whether the tile opens Quick copy or the full app. Panel height and position from the tile, the notification and the app icon alike. Picture size, lines per item, the search field, the Pinned and folder chips, and pasting after you pick. |
 | Widget | Pinned then recent, pinned only, or recent only. Picture size, text size, lines per item. A solid, soft or clear background. |
 | Pictures | How many to keep. Keep them as copied, or save them smaller. How large they show on the main page. |
@@ -142,9 +143,9 @@ Search Settings for a word like **widget**, **colour** or **updates**. Tap a res
 
 **Your history stays on your phone.** Klipino encrypts text and pictures with AES-256-GCM and protects the key with Android Keystore. There is no account.
 
-**Sensitive text is saved and searchable by default.** A lock identifies entries marked sensitive by the source app. The widget, notifications and lock screen never show them. Some apps don’t mark passwords.
+**Klipino encrypts your clipboard history on your device.** On a new install, sensitive text appears in history and search results with a lock icon. In Settings → Privacy, you can hide it, exclude it from search, set a deletion timer or skip it entirely. Sensitive entries never appear on widgets, in notifications or on the lock screen. Some apps don’t mark passwords as sensitive. You can exclude those apps or pause recording.
 
-In **Settings → Privacy** you can hide sensitive text, exclude it from search, set a deletion timer or skip it entirely. Skipping also deletes previously saved sensitive entries, including pinned and filed ones. Older installations that hid sensitive text keep it hidden.
+Turning on **Skip passwords and other sensitive text** also deletes existing sensitive entries, including those pinned or in folders. Your existing privacy preferences stay unchanged after an update.
 
 **App lock** can lock history as soon as you leave or after one or five minutes. You can block screenshots and hide the preview in Recents.
 
@@ -162,17 +163,18 @@ The full security model, including what encryption does not protect against, is 
 
 ## Get Klipino
 
-**[Download the latest APK](https://github.com/saroo98/klipino/releases/latest/download/Klipino.apk)** · [All releases](https://github.com/saroo98/klipino/releases) · [Verify the signature](VERIFICATION.md)
+**[Download the latest APK](https://github.com/saroo98/klipino/releases/latest/download/Klipino.apk)** · [Get it on F-Droid](https://f-droid.org/en/packages/app.klipino/) · [All releases](https://github.com/saroo98/klipino/releases) · [Verify the signature](VERIFICATION.md)
 
 **You need** Android 11 or newer, the phone's main profile (work profiles are not supported) and a helper that supports Shizuku API 13 or newer and UserService in shell mode. Choose [Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next) (recommended), Shizuku or a compatible app. Start it with wireless debugging or from a computer. On a rooted phone you can use Sui with Shell mode instead.
 
 ### Updates
 
+- **F-Droid** Use the F-Droid client to install updates for [Klipino](https://f-droid.org/en/packages/app.klipino/).
 - **GitHub** Open **Settings → About → Updates on GitHub** in Klipino or visit the [latest release](https://github.com/saroo98/klipino/releases/latest). Install `Klipino.apk` over your current Klipino. If Android asks you to uninstall first, stop and check the [signing certificate](VERIFICATION.md).
 - **Release alerts** On the [repository](https://github.com/saroo98/klipino), choose **Watch → Custom → Releases** and apply your selection. Your GitHub notification preferences control delivery.
 - **On your phone** Klipino only opens the release page when you ask. It never checks for updates in the background. Open it once after updating and check that it says **Recording**.
 
-**Compatibility** See the [2.0.1 release checks](docs/release-2.0.1/RELEASE.md) and [phone tests](DEVICE_TESTS.md).
+**Compatibility** See the [2.1.0 release checks](docs/release-2.1.0/RELEASE.md) and [phone tests](DEVICE_TESTS.md).
 
 For [2.0.0](docs/release-2.0.0/RELEASE.md), [21 emulator runs](https://github.com/saroo98/klipino/actions/runs/50916967661) passed on Android 11 through 17. The signed upgrade from 1.5.0 to 2.0.0 kept the test history and recorder access on Android 16.
 
@@ -223,7 +225,7 @@ With **Automatic recovery** and **Resume after reboot** on, Klipino can reconnec
 
 Open **⋮ → Backup & export**.
 
-- **Create backup** saves your history, folders, colours and transferable settings. Pictures and sensitive text are included by default. Keep the password safe. It can’t be recovered.
+- **Create backup** saves your history, folders, colours and transferable settings. Password-protected backups include pictures and sensitive text by default. You can exclude either independently. Keep the password safe. It can’t be recovered.
 - **Back up automatically** saves changes once a day and keeps the last seven files. Deleting an entry doesn’t remove it from older backups.
 - **Export** creates a readable TXT, CSV or JSON file. Hold a text, select the entries you want and choose **More → Export** to save just those. Plain exports contain text only and leave out sensitive entries unless you opt in each time.
 - **Restore or import** lets you preview the contents before you confirm. Sensitive entries are counted but never displayed in the preview.
@@ -255,7 +257,7 @@ Klipino was called ClipHistory up to version 1.4.9, with the app id `app.cliphis
 3. Open ClipHistory and copy the entries you need, one at a time. Check them in Klipino. For anything missing, use **New note** in Klipino and paste it there.
 4. Make an [encrypted backup](#backup-export-and-moving-to-a-new-phone) before removing ClipHistory. Uninstalling the old app deletes its history.
 
-The old F-Droid listing cannot install Klipino as an update. [Follow the Klipino submission](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/63481). Start with the [latest Klipino release](https://github.com/saroo98/klipino/releases/latest).
+ClipHistory can’t update to Klipino in place. Install [Klipino on F-Droid](https://f-droid.org/en/packages/app.klipino/) or get the [latest APK on GitHub](https://github.com/saroo98/klipino/releases/latest).
 
 </details>
 
@@ -305,7 +307,7 @@ Unlock the phone. With **Automatic recovery** and **Resume after reboot** on, re
 <summary><b>What does it not save?</b></summary>
 <br>
 
-Text over 64 KiB, a copy that holds several texts at once, and anything that is neither text nor a picture (up to 10 pictures copied together are kept). Sensitive text, if you turn on skipping it. Copies made in apps you chose not to record from and, while any app is on that list, copies whose app Android doesn't name. Copies made while recording is paused. New copies while pinned entries and entries in folders fill all the room Klipino can use: it then says **History is full** and deletes nothing. Not every app marks passwords as sensitive, so pause recording when that matters.
+Text over 64 KiB, a copy that holds several texts at once, and anything that is neither text nor a picture (up to 10 pictures copied together are kept). Sensitive text, if you turn on skipping it. Copies made in apps you chose not to record from and, while any app is on that list, copies whose app Android doesn't name. Copies made while recording is paused. New copies while pinned entries and entries in folders fill all the room Klipino can use: it then says **History is full** and deletes nothing. Some apps don’t mark passwords as sensitive. You can exclude those apps or pause recording.
 
 </details>
 

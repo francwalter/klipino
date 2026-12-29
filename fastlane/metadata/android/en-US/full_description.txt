@@ -21,7 +21,7 @@ It is an app, not a keyboard. Keep the keyboard you use.
 <b>Private by design</b>
 • No internet permission, account, advertising, analytics or cloud service.
 • History and images are encrypted on the device with AES-256-GCM; the key is protected by the Android Keystore.
-• By default, text marked sensitive is saved, visible and searchable. You can hide it, exclude it from search or set a deletion timer. Turning on “Skip passwords and other sensitive text” deletes marked entries already saved. The widget and notifications never show it.
+• On a new install, sensitive text appears in history and search results with a lock icon. You can hide it, exclude it from search or set a deletion timer. Turning on “Skip passwords and other sensitive text” deletes marked entries already saved. The widget and notifications never show it.
 • Exclude apps from recording. While any app is excluded, Klipino also skips copies whose source is unknown.
 • Block screenshots and screen recording. App lock also blocks both on Android 11 and 12.
 • Optional app lock: your fingerprint or the phone's PIN, pattern or password before saved text is shown.

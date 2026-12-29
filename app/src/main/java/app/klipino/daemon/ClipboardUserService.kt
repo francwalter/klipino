@@ -474,6 +474,10 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
         requireOwner()
         return try { repository?.entry(id)?.text } catch (_: Exception) { null }
     }
+    override fun previousText():Bundle {
+        requireOwner()
+        return read { Bundle().apply { putBoolean("ok",true);putString("text",repo().previousText()) } }
+    }
     override fun entry(id:Long):Bundle {
         requireOwner()
         return read {
