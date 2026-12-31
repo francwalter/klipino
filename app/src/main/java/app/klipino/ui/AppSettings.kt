@@ -185,10 +185,12 @@ class AppSettings(private val context: Context) {
         get() = choice("folder_lock_after", "0", lockDelays.map(Int::toString)).toInt()
         set(value) { require(value in lockDelays); prefs.edit().putString("folder_lock_after", value.toString()).apply() }
     /** Keep only names still present in the authoritative history snapshot, and use its current spelling. */
-    fun reconcileFolderLocks(folders: Collection<String>) {
+    fun reconcileFolderLocks(folders: Collection<String>): Set<String> {
+        val saved = folderLockFolders
         val current = folders.associateBy { app.klipino.core.foldCase(it) }
-        val retained = folderLockFolders.mapNotNull { current[app.klipino.core.foldCase(it)] }.toSet()
-        if (retained != folderLockFolders) folderLockFolders = retained
+        val retained = saved.mapNotNull { current[app.klipino.core.foldCase(it)] }.toSet()
+        if (retained != saved) folderLockFolders = retained
+        return retained
     }
     /** How large saved images are drawn on the main page: one of [sizes]. */
     var homeImages: String

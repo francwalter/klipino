@@ -17,6 +17,16 @@ object FolderLock {
     private var showing = 0
     private var leftAt = 0L
     private var rebuilding = false
+    class Snapshot internal constructor(
+        val configured: Set<String>,
+        val locked: Set<String>,
+        val signature: List<Any>,
+        private val configuredNames: Set<String>,
+        private val lockedNames: Set<String>
+    ) {
+        fun isConfigured(folder: String?) = folder != null && foldCase(folder) in configuredNames
+        fun isLocked(folder: String?) = folder != null && foldCase(folder) in lockedNames
+    }
 
     /** A screen showing history came forward; returns true when this visit expired an unlock. */
     @Synchronized fun shown(context: Context): Boolean {
@@ -45,33 +55,38 @@ object FolderLock {
 
     @Synchronized fun configurationChanged() { open.clear() }
 
-    @Synchronized fun reconcile(context: Context, folders: Collection<String>) {
+    @Synchronized fun reconcile(context: Context, folders: Collection<String>): Snapshot {
         val settings = AppSettings(context)
-        settings.reconcileFolderLocks(folders)
-        val current = settings.folderLockFolders.mapTo(HashSet()) { foldCase(it) }
+        val saved = settings.reconcileFolderLocks(folders)
+        val current = saved.mapTo(HashSet(), ::foldCase)
         open.retainAll(current)
+        return snapshot(context, settings, saved)
     }
 
-    fun configuredFolders(context: Context): Set<String> {
-        val settings = AppSettings(context)
-        return if (settings.folderLockEnabled) settings.folderLockFolders else emptySet()
+    fun snapshot(context: Context): Snapshot = snapshot(context, AppSettings(context))
+
+    private fun snapshot(context: Context, settings: AppSettings, saved: Set<String> = settings.folderLockFolders): Snapshot {
+        val enabled = settings.folderLockEnabled
+        val configured = if (enabled) saved else emptySet()
+        val locked = if (!enabled) emptySet() else synchronized(this) {
+            if (!AppLock.available(context)) open.clear()
+            configured.filterTo(LinkedHashSet()) { foldCase(it) !in open }
+        }
+        return Snapshot(configured, locked, listOf(enabled, FolderLockPrefs.encode(saved), FolderLockPrefs.encode(locked)),
+            configured.mapTo(HashSet(), ::foldCase), locked.mapTo(HashSet(), ::foldCase))
     }
 
-    @Synchronized fun lockedFolders(context: Context): Set<String> {
-        val settings = AppSettings(context)
-        if (!settings.folderLockEnabled) return emptySet()
-        if (!AppLock.available(context)) open.clear()
-        return settings.folderLockFolders.filterTo(LinkedHashSet()) { foldCase(it) !in open }
-    }
+    fun configuredFolders(context: Context): Set<String> = snapshot(context).configured
 
-    fun isConfigured(context: Context, folder: String?): Boolean =
-        folder != null && configuredFolders(context).any { it.equals(folder, ignoreCase = true) }
+    fun lockedFolders(context: Context): Set<String> = snapshot(context).locked
 
-    fun isLocked(context: Context, folder: String?): Boolean =
-        folder != null && lockedFolders(context).any { it.equals(folder, ignoreCase = true) }
+    fun isConfigured(context: Context, folder: String?): Boolean = snapshot(context).isConfigured(folder)
+
+    fun isLocked(context: Context, folder: String?): Boolean = snapshot(context).isLocked(folder)
 
     fun authorize(activity: Activity, folder: String, done: (Boolean) -> Unit) {
-        if (!isConfigured(activity, folder) || !isLocked(activity, folder)) {
+        val state = snapshot(activity)
+        if (!state.isConfigured(folder) || !state.isLocked(folder)) {
             done(true)
             return
         }
@@ -81,8 +96,9 @@ object FolderLock {
             return
         }
         AppLock.authenticate(activity) { authenticated ->
-            if (authenticated && isConfigured(activity, folder)) synchronized(this) { open += foldCase(folder) }
-            done(authenticated && isConfigured(activity, folder))
+            val stillConfigured = snapshot(activity).isConfigured(folder)
+            if (authenticated && stillConfigured) synchronized(this) { open += foldCase(folder) }
+            done(authenticated && stillConfigured)
         }
     }
 
@@ -96,17 +112,13 @@ object FolderLock {
         AppLock.authenticate(activity, done)
     }
 
-    fun signature(context: Context): List<Any> {
-        val settings = AppSettings(context)
-        return listOf(settings.folderLockEnabled, FolderLockPrefs.encode(settings.folderLockFolders),
-            FolderLockPrefs.encode(lockedFolders(context)))
-    }
+    fun signature(context: Context): List<Any> = snapshot(context).signature
 
     /** Adds a stateful lock mark to a folder chip without replacing its colour or ripple. */
-    fun decorateChip(context: Context, chip: TextView, folder: String) {
-        if (!isConfigured(context, folder)) return
+    fun decorateChip(context: Context, chip: TextView, folder: String, state: Snapshot = snapshot(context)) {
+        if (!state.isConfigured(folder)) return
         val density = context.resources.displayMetrics.density
-        val locked = isLocked(context, folder)
+        val locked = state.isLocked(folder)
         val size = (18 * density).toInt()
         val inset = (8 * density).toInt()
         val mark = requireNotNull(context.getDrawable(if (locked) R.drawable.ic_folder_lock_closed else R.drawable.ic_folder_lock_open))

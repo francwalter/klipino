@@ -59,8 +59,9 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     private class Matches(val revision:Long,val query:String,val pinnedOnly:Boolean,val folder:String?,val entries:List<Entry>,val noSensitive:Boolean,
                           val excludedFolders:Set<String>)
     @Volatile private var matches:Matches?=null
+    private class FolderCounts(var count:Int=0,var pinned:Int=0,var protectedCount:Int=0,var protectedBytes:Long=0)
     private class Counts(val revision:Long,val total:Int,val pinned:Int,val folders:Array<String>,val newest:Long,
-        val oldestUnprotected:Long,val bytes:Long,val protectedCount:Int,val protectedBytes:Long)
+        val oldestUnprotected:Long,val bytes:Long,val protectedCount:Int,val protectedBytes:Long,val byFolder:Map<String,FolderCounts>)
     @Volatile private var counts:Counts?=null
     @Volatile private var excluded=0L
     /** Copies skipped while apps are skipped, because the phone did not say which app made them. */
@@ -338,22 +339,36 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
         counts?.takeIf { it.revision==revision }?.let { return it }
         val entries=repo.state.entries
         val folders=java.util.TreeSet(String.CASE_INSENSITIVE_ORDER)
+        val byFolder=HashMap<String,FolderCounts>()
+        val now=clock.now()
         var pinned=0;var newest=0L;var oldest=Long.MAX_VALUE;var bytes=1024L;var safe=0;var safeBytes=0L
         // The oldest unprotected time and the size of the unprotected text let Settings ask before a stricter limit only when it
         // would delete something. Pinned and filed entries are protected: no limit deletes them.
         for(entry in entries) {
-            entry.folder?.let(folders::add)
+            entry.folder?.let { folder ->
+                folders.add(folder)
+                if(!entry.expired(now)) {
+                    val counts=byFolder.getOrPut(foldCase(folder)) { FolderCounts() }
+                    counts.count++
+                    if(entry.pinned)counts.pinned++
+                    if(entry.isProtected) { counts.protectedCount++;counts.protectedBytes+=entry.encodedSize }
+                }
+            }
             if(entry.timestamp>newest)newest=entry.timestamp
             if(entry.pinned)pinned++
             if(entry.isProtected) { safe++;safeBytes+=entry.encodedSize } else { bytes+=entry.encodedSize;if(entry.timestamp<oldest)oldest=entry.timestamp }
         }
-        return Counts(revision,entries.size,pinned,folders.toTypedArray(),newest,if(oldest==Long.MAX_VALUE)-1 else oldest,bytes,safe,safeBytes).also { counts=it }
+        return Counts(revision,entries.size,pinned,folders.toTypedArray(),newest,if(oldest==Long.MAX_VALUE)-1 else oldest,bytes,safe,safeBytes,byFolder).also { counts=it }
     }
-    private fun statusInternal(): Bundle {
+    private fun statusInternal(excludedFolders:Set<String> = emptySet()): Bundle {
         val testState=synchronized(probe) { probe.status(SystemClock.elapsedRealtime()) }
         val repo=repository
         val snapshot=repo?.state
         val counted=repo?.let(::countsFor)
+        var hiddenCount=0;var hiddenPinned=0;var hiddenProtected=0;var hiddenProtectedBytes=0L
+        excludedFolders.forEach { folder -> counted?.byFolder?.get(foldCase(folder))?.let {
+            hiddenCount+=it.count;hiddenPinned+=it.pinned;hiddenProtected+=it.protectedCount;hiddenProtectedBytes+=it.protectedBytes
+        } }
         // A past missed event is irreversible history, not a current storage or
         // listener failure. Keep the counter visible without claiming capture stopped.
         val problem=lastIssue
@@ -364,7 +379,8 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             putBoolean("paused",snapshot?.paused?:false);putBoolean("storageVerified",storageVerified)
             putBoolean("leaseAlive",leaseAlive)
             putBoolean("active",recorderActive(leaseAlive,bridge?.registered==true,snapshot!=null,snapshot?.paused==true,storageVerified,problem))
-            putInt("count",counted?.total?:0);putInt("pinnedCount",counted?.pinned?:0);putInt("limit",snapshot?.limit?:DEFAULT_LIMIT)
+            putInt("count",((counted?.total?:0)-hiddenCount).coerceAtLeast(0))
+            putInt("pinnedCount",((counted?.pinned?:0)-hiddenPinned).coerceAtLeast(0));putInt("limit",snapshot?.limit?:DEFAULT_LIMIT)
             putStringArray("folders",counted?.folders?: emptyArray());putLong("undoCount",repo?.undoCount?.toLong()?:0)
             putInt("maxAgeDays",snapshot?.maxAgeDays?:0);putInt("storageMb",snapshot?.storageMb?:0)
             putInt("cleanFlags",snapshot?.cleanFlags?:0);putStringArray("excludedApps",snapshot?.excludedApps?.toTypedArray()?: emptyArray())
@@ -380,7 +396,8 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             putLong("newestTime",counted?.newest?:0)
             // The key names are older than folders: both now leave out every protected entry, pinned or filed.
             putLong("oldestUnpinned",counted?.oldestUnprotected?:-1);putLong("historyBytes",counted?.bytes?:0)
-            putInt("protectedCount",counted?.protectedCount?:0);putLong("protectedBytes",counted?.protectedBytes?:0)
+            putInt("protectedCount",((counted?.protectedCount?:0)-hiddenProtected).coerceAtLeast(0))
+            putLong("protectedBytes",((counted?.protectedBytes?:0)-hiddenProtectedBytes).coerceAtLeast(0L))
             putLong("undoToken",repo?.undoToken?:0);putLong("undoEntryId",repo?.undoEntryId?:-1)
             putStringArray("undoFolders",repo?.undoFolders?.toTypedArray()?: emptyArray())
             // The time the Undo can still be used, so its notice can show what is really left.
@@ -438,16 +455,6 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             putLongArray("expiryTimes",LongArray(page.size) { page[it].expiry?.elapsed?:0 })
         }
     }
-    private fun excludeStatus(status:Bundle,excludedFolders:Set<String>) {
-        if(excludedFolders.isEmpty())return
-        val hidden=repo().search("").filter { entry ->
-            entry.folder?.let { folder -> excludedFolders.any { it.equals(folder,ignoreCase=true) } }==true
-        }
-        status.putInt("count",(status.getInt("count")-hidden.size).coerceAtLeast(0))
-        status.putInt("pinnedCount",(status.getInt("pinnedCount")-hidden.count { it.pinned }).coerceAtLeast(0))
-        status.putInt("protectedCount",(status.getInt("protectedCount")-hidden.count { it.isProtected }).coerceAtLeast(0))
-        status.putLong("protectedBytes",(status.getLong("protectedBytes")-hidden.filter { it.isProtected }.sumOf { it.encodedSize.toLong() }).coerceAtLeast(0L))
-    }
     override fun page(query:String,offset:Int,count:Int):Bundle {
         requireOwner()
         return read { pageInto(Bundle(),query,offset,count,0) }
@@ -465,9 +472,9 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
         requireOwner()
         return read {
             val excluded=excludedFolders.toSet()
-            val status=statusInternal()
+            val status=statusInternal(excluded)
             if(repository==null)status.apply { putBoolean("ok",false);putString("issue","STORAGE_NOT_CONNECTED") }
-            else { excludeStatus(status,excluded);pageInto(status,query,offset,count,flags,folder,excluded) }
+            else pageInto(status,query,offset,count,flags,folder,excluded)
         }
     }
     override fun locate(id:Long):Bundle { requireOwner();return read {

@@ -361,9 +361,12 @@ class MainActivity:Activity() {
         window.insetsController?.show(WindowInsets.Type.ime())
     }
     private fun isLauncherIntent(intent:Intent?)=intent?.action==Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
-    private fun applyPrivacy() {
+    private fun applyPrivacy(folderLockState:FolderLock.Snapshot?=null) {
         ScreenPrivacy.apply(this,settings)
-        val protected= settings.folderLockEnabled && rows.any { FolderLock.isConfigured(this,it.folder) }
+        val protected=if(settings.folderLockEnabled) {
+            val locks=folderLockState?:FolderLock.snapshot(this)
+            rows.any { locks.isConfigured(it.folder) }
+        } else false
         if(protected) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
@@ -453,13 +456,14 @@ class MainActivity:Activity() {
         fun receive(result:DaemonClient.Page) {
             if(!visible || token!=request)return
             if(append && result.generation!=generation) { refresh();return }
-            if(result.status.containsKey("folders")) {
+            val folderLockState=if(result.status.containsKey("folders")) {
                 val folders=result.status.getStringArray("folders")?.toList().orEmpty()
-                FolderLock.reconcile(this,folders+(result.status.getStringArray("undoFolders")?.toList().orEmpty()))
+                val state=FolderLock.reconcile(this,folders+(result.status.getStringArray("undoFolders")?.toList().orEmpty()))
                 if(filter.folder!=null && folders.none { it.equals(filter.folder,ignoreCase=true) }) {
                     filter=DaemonClient.Filter();home.filter=filter;rows=emptyList();home.clearRows();refresh(reset=true);return
                 }
-            }
+                state
+            } else FolderLock.snapshot(this)
             rows=if(append)(rows+result.rows).distinctBy { it.id } else result.rows
             loadedQuery=query
             if(retrying) { retrying=false;if(result.issue.isNotEmpty())notifyUser(R.string.retry_read_failed) }
@@ -470,8 +474,8 @@ class MainActivity:Activity() {
             }
             offline=result.offline;generation=result.generation
             syncUndo(latest)
-            home.show(result,rows,recorderStateOf(latest,offline),query)
-            applyPrivacy()
+            home.show(result,rows,recorderStateOf(latest,offline),query,folderLockState)
+            applyPrivacy(folderLockState)
             listTotal=result.total
             if(selectAllPending) { selectAllPending=false;focusCount=0;home.adapter.selectAll() }
             if(reset){restoredAnchor=null;restoredCount=40;home.scrollTo()}

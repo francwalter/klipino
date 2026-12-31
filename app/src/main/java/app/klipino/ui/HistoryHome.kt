@@ -327,11 +327,12 @@ class HistoryHome(
     /** The chips are drawn again, for a colour that was changed. */
     fun recolor() { chipKey=null;redraw() }
     /** Filter chips appear only once something is pinned or filed. */
-    private fun filters(pinned:Int,folders:List<String>) {
+    private fun filters(pinned:Int,folders:List<String>,folderLockState:FolderLock.Snapshot?=null) {
         // The chosen folder stays on show while it is empty; written another way, it is the same folder.
         val shownFolders=folderOrder.arrange(folders+listOfNotNull(filter.folder?.takeIf { chosen -> folders.none { it.equals(chosen,ignoreCase=true) } }))
         redraw={ filters(pinned,folders) }
-        val key=listOf(pinned>0 || filter.pinnedOnly,shownFolders,filter,chipColors.signature(shownFolders),FolderLock.signature(ui.activity))
+        val locks=folderLockState?:FolderLock.snapshot(ui.activity)
+        val key=listOf(pinned>0 || filter.pinnedOnly,shownFolders,filter,chipColors.signature(shownFolders),locks.signature)
         if(key==chipKey)return
         chipKey=key;chips.removeAllViews()
         chipsWanted=pinned>0 || filter.pinnedOnly || shownFolders.isNotEmpty();showChips()
@@ -359,15 +360,15 @@ class HistoryHome(
         if(pinned>0 || filter.pinnedOnly)add(chip(s(R.string.filter_pinned),filter.pinnedOnly,ChipColorStore.PINNED) { pick(DaemonClient.Filter(pinnedOnly=true)) })
         val folderChips=shownFolders.map { folder -> chip(folder,filter.folder.equals(folder,ignoreCase=true),ChipColorStore.folder(folder)) { pick(DaemonClient.Filter(folder=folder)) }
             .apply {
-                FolderLock.decorateChip(context,this,folder)
+                FolderLock.decorateChip(context,this,folder,locks)
                 contentDescription=listOfNotNull(folderSpoken(context,folder)?:folder,
-                    R.string.folder_lock_chip_description.takeIf { FolderLock.isConfigured(context,folder) }?.let(context::getString)).joinToString(". ")
+                    R.string.folder_lock_chip_description.takeIf { locks.isConfigured(folder) }?.let(context::getString)).joinToString(". ")
             }.also { add(it) } }
         // A folder chip that is held can be moved to another place among the folders. That order is kept on the phone.
         // Held and let go without a move, it opens its colour, as the other chips do.
         chipReorder.attach(folderChips,shownFolders,{ folder -> chooseColor(ChipColorStore.folder(folder),folder) }) { order -> folderOrder.save(order);chipKey=null;filters(pinned,folders) }
     }
-    fun show(page:DaemonClient.Page,rows:List<DaemonClient.Row>,state:RecorderState,query:String) {
+    fun show(page:DaemonClient.Page,rows:List<DaemonClient.Row>,state:RecorderState,query:String,folderLockState:FolderLock.Snapshot) {
         val anchor=anchor()
         // A list that shows its top keeps showing it. Left to Android, a list used with a keyboard holds its first row in
         // place and lets what stands above the rows slide out of view. A list that stands further down, or a row chosen with a
@@ -378,7 +379,7 @@ class HistoryHome(
         if(top)scrollTo() else if(anchor.position>0)restore(anchor)
         val total=page.status.getInt("count");val limit=page.status.getInt("limit",DEFAULT_LIMIT)
         val pinned=page.status.getInt("pinnedCount")
-        filters(pinned,page.status.getStringArray("folders")?.toList().orEmpty())
+        filters(pinned,page.status.getStringArray("folders")?.toList().orEmpty(),folderLockState)
         val res=ui.activity.resources
         val word=if(query.length>24)query.take(24)+"…" else query;val place=filter.folder?:s(R.string.filter_pinned)
         // Pinned and filed items don't count towards the limit; filed ones that aren't pinned are counted on their own.
