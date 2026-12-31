@@ -49,6 +49,14 @@ class ProtectionTest {
         assertNull(repo.previousText())
     }
 
+    @Test fun previousEntryRetainsItsFolder() {
+        val repo = Store().open()
+        repo.addNote("protected", 1, folder = "Locked")
+        repo.addNote("latest", 2)
+        assertEquals("protected", repo.previousEntry()?.text)
+        assertEquals("Locked", repo.previousEntry()?.folder)
+    }
+
     @Test fun freshInstallsKeepFiveThousandAndASavedLimitStays() {
         assertEquals(5_000, DEFAULT_LIMIT)
         assertEquals(5_000, Snapshot().limit)

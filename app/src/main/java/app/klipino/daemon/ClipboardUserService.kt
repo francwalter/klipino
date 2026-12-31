@@ -476,7 +476,10 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     }
     override fun previousText():Bundle {
         requireOwner()
-        return read { Bundle().apply { putBoolean("ok",true);putString("text",repo().previousText()) } }
+        return read {
+            val previous=repo().previousEntry()
+            Bundle().apply { putBoolean("ok",true);putString("text",previous?.text);putString("folder",previous?.folder) }
+        }
     }
     override fun entry(id:Long):Bundle {
         requireOwner()

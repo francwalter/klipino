@@ -74,7 +74,7 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
         latestInPlace?.let { latest -> indexOf(entries, latest.id).takeIf { it >= 0 && entries[it] == latest }?.let { entries[it] } } ?: entries.firstOrNull()
     }
     /** Manual moves and pinned copies can put the two newest texts anywhere in the list. */
-    fun previousText(): String? {
+    fun previousEntry(): Entry? {
         val now = clock.now()
         var newest: Entry? = null
         var previous: Entry? = null
@@ -85,8 +85,9 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
                 newest = entry
             } else if (previous == null || entry.timestamp > previous.timestamp) previous = entry
         }
-        return previous?.takeUnless { it.sensitive }?.text
+        return previous?.takeUnless { it.sensitive }
     }
+    fun previousText(): String? = previousEntry()?.text
     val sensitiveEntries: List<Entry> get() = state.entries.filter { it.sensitive } +
         (pendingDelete?.entries?.filter { it.sensitive } ?: emptyList())
 

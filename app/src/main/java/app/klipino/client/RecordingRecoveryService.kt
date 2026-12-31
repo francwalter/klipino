@@ -21,6 +21,7 @@ import app.klipino.core.noticeButtons
 import app.klipino.ui.AppLock
 import app.klipino.ui.AppSettings
 import app.klipino.ui.ClipboardPayload
+import app.klipino.ui.FolderLock
 import app.klipino.ui.MainActivity
 import app.klipino.ui.RecorderWords
 
@@ -134,6 +135,7 @@ class RecordingRecoveryService : Service() {
             val text=result.getString("text")
             if(locked())message(R.string.locked_title)
             else if(!result.getBoolean("ok"))message(R.string.copy_failed_title)
+            else if(FolderLock.isLocked(this,result.getString("folder")))return@command
             else if(text==null)message(R.string.previous_unavailable)
             else try {
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipboardPayload.text(getString(R.string.app_name),text))
