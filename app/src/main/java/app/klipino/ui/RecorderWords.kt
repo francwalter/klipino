@@ -47,6 +47,8 @@ object RecorderWords {
     /** Any of the table's strings, with the Shizuku app under the name this phone shows for it. */
     fun text(context:Context,id:Int):String=context.getString(id,serviceAppName(context))
     fun name(context:Context,state:Situation)=text(context,nameId(state))
+    fun notificationTitle(context:Context,title:String)=if(AppSettings(context).notificationStatusPrefix)
+        context.getString(R.string.notification_status_title,context.getString(R.string.app_name),title) else title
     fun meaning(context:Context,state:Situation)=text(context,meaningId(state))
     fun action(context:Context,state:Situation):String?=actionId(state.way)?.let { text(context,it) }
 }

@@ -280,7 +280,7 @@ class HistoryAdapter(private val ui:Ui,private val preview:(DaemonClient.Row)->U
         val mark=if(hidden)3 else if(row.sensitive)2 else if(row.pinned)1 else 0
         if(mark!=holder.marked) {
             holder.marked=mark;holder.text.setTextColor(if(hidden)ui.muted else ui.ink)
-            if(mark!=0) { holder.pin.setImageResource(if(row.sensitive)R.drawable.ic_lock else R.drawable.ic_pin);holder.pin.imageTintList=ColorStateList.valueOf(if(row.sensitive)ui.muted else ui.accent) }
+            if(mark!=0) { holder.pin.setImageResource(if(row.sensitive || row.encrypted)R.drawable.ic_lock else R.drawable.ic_pin);holder.pin.imageTintList=ColorStateList.valueOf(if(row.sensitive || row.encrypted)ui.muted else ui.accent) }
         }
         val lines=if(row.title==null)3 else 2
         if(holder.text.maxLines!=lines)holder.text.maxLines=lines
@@ -303,8 +303,12 @@ class HistoryAdapter(private val ui:Ui,private val preview:(DaemonClient.Row)->U
         return holder.root
     }
     /** A sensitive text comes without its text when Privacy hides it, and its row then says so instead. */
-    private fun hidden(row:DaemonClient.Row)=row.sensitive && row.preview.isEmpty()
-    private fun label(row:DaemonClient.Row)=if(hidden(row))context.getString(R.string.sensitive_hidden) else row.preview
+    private fun hidden(row:DaemonClient.Row)=row.encrypted || row.sensitive && row.preview.isEmpty()
+    private fun label(row:DaemonClient.Row)=when {
+        row.encrypted->context.getString(R.string.clip_encrypted)
+        hidden(row)->context.getString(R.string.sensitive_hidden)
+        else->row.preview
+    }
     /** The time line and the spoken labels that include it. */
     private fun bind(holder:Holder,row:DaemonClient.Row,time:String) {
         val `when`=meta(row,time)

@@ -2,6 +2,7 @@ package app.klipino.daemon
 
 import android.content.Context
 import android.os.*
+import app.klipino.R
 import android.os.Process
 import app.klipino.core.*
 import app.klipino.BuildConfig
@@ -11,8 +12,11 @@ import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+internal fun validExcludedFolders(folders: Set<String>) = folders.all { it.length <= MAX_FOLDER_LENGTH }
+
 /** Shizuku creates this Binder in a distinct shell-UID process, not an Android Service. */
 class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
+    private val appContext=context.applicationContext
     private val ownerUid = context.applicationInfo.uid
     private val ownerStop=OwnerStopGuard(context,ownerUid)
     private val userId = ownerUid / 100000
@@ -52,10 +56,12 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     private val queueDrops = AtomicLong(0)
     private val probe = ProbeTracker()
     @Volatile private var storageVerified = false
-    private class Matches(val revision:Long,val query:String,val pinnedOnly:Boolean,val folder:String?,val entries:List<Entry>,val noSensitive:Boolean)
+    private class Matches(val revision:Long,val query:String,val pinnedOnly:Boolean,val folder:String?,val entries:List<Entry>,val noSensitive:Boolean,
+                          val excludedFolders:Set<String>)
     @Volatile private var matches:Matches?=null
+    private class FolderCounts(var count:Int=0,var pinned:Int=0,var protectedCount:Int=0,var protectedBytes:Long=0)
     private class Counts(val revision:Long,val total:Int,val pinned:Int,val folders:Array<String>,val newest:Long,
-        val oldestUnprotected:Long,val bytes:Long,val protectedCount:Int,val protectedBytes:Long)
+        val oldestUnprotected:Long,val bytes:Long,val protectedCount:Int,val protectedBytes:Long,val byFolder:Map<String,FolderCounts>)
     @Volatile private var counts:Counts?=null
     @Volatile private var excluded=0L
     /** Copies skipped while apps are skipped, because the phone did not say which app made them. */
@@ -333,22 +339,36 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
         counts?.takeIf { it.revision==revision }?.let { return it }
         val entries=repo.state.entries
         val folders=java.util.TreeSet(String.CASE_INSENSITIVE_ORDER)
+        val byFolder=HashMap<String,FolderCounts>()
+        val now=clock.now()
         var pinned=0;var newest=0L;var oldest=Long.MAX_VALUE;var bytes=1024L;var safe=0;var safeBytes=0L
         // The oldest unprotected time and the size of the unprotected text let Settings ask before a stricter limit only when it
         // would delete something. Pinned and filed entries are protected: no limit deletes them.
         for(entry in entries) {
-            entry.folder?.let(folders::add)
+            entry.folder?.let { folder ->
+                folders.add(folder)
+                if(!entry.expired(now)) {
+                    val counts=byFolder.getOrPut(foldCase(folder)) { FolderCounts() }
+                    counts.count++
+                    if(entry.pinned)counts.pinned++
+                    if(entry.isProtected) { counts.protectedCount++;counts.protectedBytes+=entry.encodedSize }
+                }
+            }
             if(entry.timestamp>newest)newest=entry.timestamp
             if(entry.pinned)pinned++
             if(entry.isProtected) { safe++;safeBytes+=entry.encodedSize } else { bytes+=entry.encodedSize;if(entry.timestamp<oldest)oldest=entry.timestamp }
         }
-        return Counts(revision,entries.size,pinned,folders.toTypedArray(),newest,if(oldest==Long.MAX_VALUE)-1 else oldest,bytes,safe,safeBytes).also { counts=it }
+        return Counts(revision,entries.size,pinned,folders.toTypedArray(),newest,if(oldest==Long.MAX_VALUE)-1 else oldest,bytes,safe,safeBytes,byFolder).also { counts=it }
     }
-    private fun statusInternal(): Bundle {
+    private fun statusInternal(excludedFolders:Set<String> = emptySet()): Bundle {
         val testState=synchronized(probe) { probe.status(SystemClock.elapsedRealtime()) }
         val repo=repository
         val snapshot=repo?.state
         val counted=repo?.let(::countsFor)
+        var hiddenCount=0;var hiddenPinned=0;var hiddenProtected=0;var hiddenProtectedBytes=0L
+        excludedFolders.forEach { folder -> counted?.byFolder?.get(foldCase(folder))?.let {
+            hiddenCount+=it.count;hiddenPinned+=it.pinned;hiddenProtected+=it.protectedCount;hiddenProtectedBytes+=it.protectedBytes
+        } }
         // A past missed event is irreversible history, not a current storage or
         // listener failure. Keep the counter visible without claiming capture stopped.
         val problem=lastIssue
@@ -359,7 +379,8 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             putBoolean("paused",snapshot?.paused?:false);putBoolean("storageVerified",storageVerified)
             putBoolean("leaseAlive",leaseAlive)
             putBoolean("active",recorderActive(leaseAlive,bridge?.registered==true,snapshot!=null,snapshot?.paused==true,storageVerified,problem))
-            putInt("count",counted?.total?:0);putInt("pinnedCount",counted?.pinned?:0);putInt("limit",snapshot?.limit?:DEFAULT_LIMIT)
+            putInt("count",((counted?.total?:0)-hiddenCount).coerceAtLeast(0))
+            putInt("pinnedCount",((counted?.pinned?:0)-hiddenPinned).coerceAtLeast(0));putInt("limit",snapshot?.limit?:DEFAULT_LIMIT)
             putStringArray("folders",counted?.folders?: emptyArray());putLong("undoCount",repo?.undoCount?.toLong()?:0)
             putInt("maxAgeDays",snapshot?.maxAgeDays?:0);putInt("storageMb",snapshot?.storageMb?:0)
             putInt("cleanFlags",snapshot?.cleanFlags?:0);putStringArray("excludedApps",snapshot?.excludedApps?.toTypedArray()?: emptyArray())
@@ -375,8 +396,10 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             putLong("newestTime",counted?.newest?:0)
             // The key names are older than folders: both now leave out every protected entry, pinned or filed.
             putLong("oldestUnpinned",counted?.oldestUnprotected?:-1);putLong("historyBytes",counted?.bytes?:0)
-            putInt("protectedCount",counted?.protectedCount?:0);putLong("protectedBytes",counted?.protectedBytes?:0)
+            putInt("protectedCount",((counted?.protectedCount?:0)-hiddenProtected).coerceAtLeast(0))
+            putLong("protectedBytes",((counted?.protectedBytes?:0)-hiddenProtectedBytes).coerceAtLeast(0L))
             putLong("undoToken",repo?.undoToken?:0);putLong("undoEntryId",repo?.undoEntryId?:-1)
+            putStringArray("undoFolders",repo?.undoFolders?.toTypedArray()?: emptyArray())
             // The time the Undo can still be used, so its notice can show what is really left.
             putLong("undoLeftMs",repo?.undoLeftMs?:0)
             putLong("sensitiveSkipped",sensitive);putLong("oversizedSkipped",oversized);putLong("unsupportedSkipped",unsupported)
@@ -397,27 +420,34 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     override fun status():Bundle { requireOwner(); return read { statusInternal() } }
     /** Lock-free read of the published snapshot; never queued behind a save. */
     private fun read(action:()->Bundle):Bundle = try { action() } catch(t:Throwable) { failure(safeIssue(t)) }
-    private fun matching(repo:HistoryRepository,query:String,pinnedOnly:Boolean,folder:String?,noSensitive:Boolean):Pair<Long,List<Entry>> {
+    private fun matching(repo:HistoryRepository,query:String,pinnedOnly:Boolean,folder:String?,noSensitive:Boolean,
+                         excludedFolders:Set<String>):Pair<Long,List<Entry>> {
         // Revision first: the snapshot read after it is the same or newer, never older.
         val revision=repo.revision
-        matches?.takeIf { it.revision==revision && it.query==query && it.pinnedOnly==pinnedOnly && it.folder==folder && it.noSensitive==noSensitive }?.let { return revision to it.entries }
-        val found=timed("search") { repo.search(query,pinnedOnly,folder,noSensitive) }
-        matches=Matches(revision,query,pinnedOnly,folder,found,noSensitive)
+        matches?.takeIf { it.revision==revision && it.query==query && it.pinnedOnly==pinnedOnly && it.folder==folder &&
+            it.noSensitive==noSensitive && it.excludedFolders==excludedFolders }?.let { return revision to it.entries }
+        val found=timed("search") { repo.search(query,pinnedOnly,folder,noSensitive,excludedFolders) }
+        matches=Matches(revision,query,pinnedOnly,folder,found,noSensitive,excludedFolders)
         return revision to found
     }
-    private fun pageInto(bundle:Bundle,query:String,offset:Int,count:Int,flags:Int,folder:String?=null):Bundle {
+    private fun pageInto(bundle:Bundle,query:String,offset:Int,count:Int,flags:Int,folder:String?=null,
+                         excludedFolders:Set<String> = emptySet()):Bundle {
         require(query.length<=512 && offset>=0 && count in 1..200 && flags and VIEW_FLAGS.inv()==0 && (folder?.length?:0)<=MAX_FOLDER_LENGTH) { "INVALID_PAGE_REQUEST" }
-        val (revision,entries)=matching(repo(),query,flags and VIEW_PINNED!=0,folder,flags and VIEW_NO_SENSITIVE!=0)
+        require(validExcludedFolders(excludedFolders)) { "INVALID_PAGE_REQUEST" }
+        val (revision,entries)=matching(repo(),query,flags and VIEW_PINNED!=0,folder,flags and VIEW_NO_SENSITIVE!=0,excludedFolders)
         val page=if(offset>=entries.size)emptyList() else entries.subList(offset,minOf(entries.size,offset+count))
         // Sensitive text travels only to a list that asked to show it; the widget never asks.
         val shown=flags and VIEW_SENSITIVE_TEXT!=0
         return bundle.apply {
             putBoolean("ok",true);putLong("generation",revision);putInt("total",entries.size)
             putLongArray("ids",LongArray(page.size) { page[it].id });putLongArray("times",LongArray(page.size) { page[it].timestamp })
-            putStringArray("previews",Array(page.size) { listPreview(page[it].text,query,page[it].sensitive,shown) })
+            putStringArray("previews",Array(page.size) {
+                if(page[it].encrypted)appContext.getString(R.string.clip_encrypted) else listPreview(page[it].text,query,page[it].sensitive,shown)
+            })
             // Short texts travel whole, so copying them needs no second call.
-            putBooleanArray("complete",BooleanArray(page.size) { !page[it].sensitive && page[it].text.length<=PREVIEW_LENGTH })
+            putBooleanArray("complete",BooleanArray(page.size) { !page[it].sensitive && !page[it].encrypted && page[it].text.length<=PREVIEW_LENGTH })
             putBooleanArray("pinned",BooleanArray(page.size) { page[it].pinned })
+            putBooleanArray("encrypted",BooleanArray(page.size) { page[it].encrypted })
             putStringArray("titles",Array(page.size) { page[it].title })
             putStringArray("entryFolders",Array(page.size) { page[it].folder })
             putBooleanArray("sensitive",BooleanArray(page.size) { page[it].sensitive })
@@ -438,6 +468,15 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             else pageInto(status,query,offset,count,flags,folder)
         }
     }
+    override fun viewExcluding(query:String,offset:Int,count:Int,flags:Int,folder:String?,excludedFolders:Array<String>):Bundle {
+        requireOwner()
+        return read {
+            val excluded=excludedFolders.toSet()
+            val status=statusInternal(excluded)
+            if(repository==null)status.apply { putBoolean("ok",false);putString("issue","STORAGE_NOT_CONNECTED") }
+            else pageInto(status,query,offset,count,flags,folder,excluded)
+        }
+    }
     override fun locate(id:Long):Bundle { requireOwner();return read {
         Bundle().apply { putBoolean("ok",true);putInt("position",repo().locate(id)) }
     } }
@@ -447,7 +486,10 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     }
     override fun previousText():Bundle {
         requireOwner()
-        return read { Bundle().apply { putBoolean("ok",true);putString("text",repo().previousText()) } }
+        return read {
+            val previous=repo().previousEntry()
+            Bundle().apply { putBoolean("ok",true);putString("text",previous?.text);putString("folder",previous?.folder) }
+        }
     }
     override fun entry(id:Long):Bundle {
         requireOwner()
@@ -456,6 +498,7 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             Bundle().apply {
                 putBoolean("ok",true);putString("text",entry?.text);putBoolean("sensitive",entry?.sensitive?:false)
                 putBoolean("pinned",entry?.pinned?:false);putString("title",entry?.title);putString("folder",entry?.folder)
+                putBoolean("encrypted",entry?.encrypted?:false);putString("passwordReminder",entry?.passwordReminder)
                 putInt("expiryBoot",entry?.expiry?.boot?:-1);putLong("expiryTime",entry?.expiry?.elapsed?:0)
             }
         }
@@ -494,6 +537,12 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     } }
     override fun editEntry(id:Long,text:String,title:String?):Bundle { requireOwner();return serial {
         if(!repo().edit(id,text,title,updateTitle=true)) failure("ENTRY_MISSING") else { notifyChanged();statusInternal() }
+    } }
+    override fun encryptEntry(id:Long,ciphertext:String,reminder:String?):Bundle { requireOwner();return serial {
+        if(!repo().encryptEntry(id,ciphertext,reminder))failure("ENTRY_MISSING") else { notifyChanged();statusInternal() }
+    } }
+    override fun editEncryptedEntry(id:Long,ciphertext:String,title:String?):Bundle { requireOwner();return serial {
+        if(!repo().editEncryptedEntry(id,ciphertext,title))failure("ENTRY_MISSING") else { notifyChanged();statusInternal() }
     } }
     override fun addNote(text:String,title:String?,folder:String?,pinned:Boolean):Bundle { requireOwner();return serial {
         // Shared text gets the same cleanup as copies; typed notes are kept exactly.
@@ -636,7 +685,8 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
         /** How long a start may take before the app is told it is still going on. */
         const val ATTACH_SECONDS=90L
         /** Answers that leave the history exactly as it was. */
-        val REFUSALS=setOf("HISTORY_STORAGE_FULL","IMPORT_TOO_LARGE","EDIT_NO_ROOM","NOTE_NO_ROOM","NOTE_TEXT_SAVED")
+        val REFUSALS=setOf("HISTORY_STORAGE_FULL","IMPORT_TOO_LARGE","EDIT_NO_ROOM","NOTE_NO_ROOM","NOTE_TEXT_SAVED",
+            "ENTRY_NOT_ENCRYPTED","INVALID_ENCRYPTED_CLIP")
         const val MAX_BULK=100_000
         /** Long enough for the picker's window to hand focus back. */
         const val PASTE_DELAY_MS=250L

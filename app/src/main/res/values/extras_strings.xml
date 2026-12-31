@@ -31,6 +31,11 @@
     <string name="app_lock_setup_title">Set a screen lock first</string>
     <string name="app_lock_setup_body">App lock uses this phone’s fingerprint, PIN, pattern or password. Set a screen lock in the phone’s settings, then turn App lock on.</string>
     <string name="open_security_settings">Open security settings</string>
+    <string name="folder_lock">Folder lock</string>
+    <string name="folder_lock_body">Ask for this phone’s unlock before showing selected folders. Locked folders are left out of Quick copy, widgets and plain exports. Screenshots are blocked while their contents are visible.</string>
+    <string name="folder_lock_options">Folders to lock</string>
+    <string name="folder_lock_screen_lock_required">Set a fingerprint, PIN, pattern or password on this phone before using Folder lock.</string>
+    <string name="folder_lock_chip_description">Folder lock is on.</string>
     <string name="widget_locked">Locked. Tap to open Klipino.</string>
     <string name="widget_shows">Home screen widget</string>
     <string name="widget_all">Pinned, then recent</string>
@@ -41,4 +46,19 @@
     <string name="qr_hint">Point another device’s camera at this code to get the text.</string>
     <string name="qr_too_long">This text is too long for a QR code.</string>
     <string name="qr_description">QR code of this text</string>
+    <string name="clip_encrypted">Encrypted</string>
+    <string name="clip_encrypt">Encrypt clip</string>
+    <string name="clip_encrypt_title">Encrypt clip</string>
+    <string name="clip_password">Password</string>
+    <string name="clip_confirm_password">Enter the password again</string>
+    <string name="clip_reminder_optional">Password reminder (optional)</string>
+    <string name="clip_password_mismatch">The passwords do not match.</string>
+    <string name="clip_unlock_title">Unlock encrypted clip</string>
+    <string name="clip_wrong_password">Wrong password</string>
+    <string name="clip_password_reminder">Password reminder: %1$s</string>
+    <string name="clip_encrypt_failed">Could not encrypt this clip.</string>
+    <string name="clip_encrypted_done">Clip encrypted.</string>
+    <string name="clip_decrypt_failed">Could not decrypt this clip.</string>
+    <string name="clip_edit_not_restored">This encrypted edit could not be restored. Unlock the clip again and reapply your changes.</string>
+    <string name="clip_selection_locked">Encrypted clips can only be unlocked one at a time.</string>
 </resources>

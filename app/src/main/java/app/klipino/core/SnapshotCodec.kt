@@ -16,7 +16,7 @@ import java.security.MessageDigest
  */
 object SnapshotCodec {
     private const val MAGIC = 0x434C4831 // CLH1: a fixed part of the file format, kept from the app's former name
-    private const val VERSION = 4
+    private const val VERSION = 5
     private const val HASH_SIZE = 32
     private const val HEADER_SIZE = 56
     /** Working buffer of either direction; the largest single record (a 64 KiB text with its labels) fits in it. */
@@ -54,17 +54,19 @@ object SnapshotCodec {
             val text=entry.text.toByteArray(Charsets.UTF_8)
             val title=entry.title?.toByteArray(Charsets.UTF_8)
             val folder=entry.folder?.toByteArray(Charsets.UTF_8)
+            val reminder=entry.passwordReminder?.toByteArray(Charsets.UTF_8)
             // Java replaces a lone surrogate with one '?' byte; utf8Length counts it as three.
-            val size=21+text.size+(if(entry.expiry==null)0 else 12)+(title?.let { 2+it.size }?:0)+(folder?.let { 2+it.size }?:0)
-            if(text.size>MAX_TEXT_BYTES || entry.encodedSize!=size)throw StoreException("INVALID_TEXT")
+            val size=21+text.size+(if(entry.expiry==null)0 else 12)+(title?.let { 2+it.size }?:0)+(folder?.let { 2+it.size }?:0)+(reminder?.let { 2+it.size }?:0)
+            if(text.size>(if(entry.encrypted)MAX_ENCRYPTED_TEXT_BYTES else MAX_TEXT_BYTES) || entry.encodedSize!=size)throw StoreException("INVALID_TEXT")
             room(size)
             buffer.putLong(entry.id);buffer.putLong(entry.timestamp)
             buffer.put(((if(entry.sensitive)1 else 0) or (if(entry.expiry!=null)2 else 0) or (if(entry.pinned)4 else 0) or
-                (if(title!=null)8 else 0) or (if(folder!=null)16 else 0)).toByte())
+                (if(title!=null)8 else 0) or (if(folder!=null)16 else 0) or (if(entry.encrypted)32 else 0) or (if(reminder!=null)64 else 0)).toByte())
             entry.expiry?.let { buffer.putInt(it.boot);buffer.putLong(it.elapsed) }
             buffer.putInt(text.size);buffer.put(text)
             title?.let { buffer.putShort(it.size.toShort());buffer.put(it) }
             folder?.let { buffer.putShort(it.size.toShort());buffer.put(it) }
+            reminder?.let { buffer.putShort(it.size.toShort());buffer.put(it) }
         }
         flush()
         return digest.digest().also(out::write)
@@ -122,17 +124,21 @@ object SnapshotCodec {
             for(index in 0 until count) {
                 val id = source.long(); val timestamp = source.long()
                 val flags=if(version>=3)source.byte() else 0
-                if(flags !in 0..(if(version>=4)31 else 3) || flags and 3==2 || flags and 5==5)throw StoreException("INVALID_SENSITIVE_FLAGS")
+                if(flags !in 0..(if(version>=5)127 else if(version>=4)31 else 3) || flags and 3==2 || flags and 5==5 ||
+                    flags and 64!=0 && (version<5 || flags and 32==0))throw StoreException("INVALID_SENSITIVE_FLAGS")
                 val expiry=if(flags and 2!=0)Expiry(source.int(),source.long()) else null
                 val length = source.int()
-                if (length !in 1..MAX_TEXT_BYTES) throw StoreException("INVALID_TEXT_LENGTH")
+                val encrypted=version>=5 && flags and 32!=0
+                val textLimit=if(encrypted)MAX_ENCRYPTED_TEXT_BYTES else MAX_TEXT_BYTES
+                if (length !in 1..textLimit) throw StoreException("INVALID_TEXT_LENGTH")
                 // A slot that is only being checked gets every check an entry gets, without its text being built.
-                val decoded=if(keep || each!=null)source.string(length) else { source.check(length);null }
+                val decoded=if(keep || each!=null)source.string(length,textLimit) else { source.check(length,textLimit);null }
                 val title=if(flags and 8!=0)source.string(source.short()) else null
                 val folder=if(flags and 16!=0)source.string(source.short()) else null
-                if(decoded==null)validateFields(id,previousId,timestamp,length,flags and 1!=0,expiry,flags and 4!=0,title,folder)
+                val reminder=if(version>=5 && flags and 64!=0)source.string(source.short(),MAX_CLIP_REMINDER_BYTES) else null
+                if(decoded==null)validateFields(id,previousId,timestamp,length,flags and 1!=0,expiry,flags and 4!=0,title,folder,encrypted,reminder)
                 else {
-                    val entry=Entry(id, timestamp, decoded,flags and 1!=0,expiry,flags and 4!=0,title,folder)
+                    val entry=Entry(id, timestamp, decoded,flags and 1!=0,expiry,flags and 4!=0,title,folder,encrypted,reminder)
                     validateEntry(entry,previousId)
                     if(keep)entries.add(entry)
                     each?.invoke(index,entry)
@@ -181,14 +187,14 @@ object SnapshotCodec {
          * does not turn back into the same bytes, so it is found by turning it back.
          */
         @Suppress("DEPRECATION","PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-        fun string(length:Int):String {
-            if(length<0 || length>MAX_TEXT_BYTES)throw StoreException("INVALID_TEXT_LENGTH")
+        fun string(length:Int,maxLength:Int=MAX_TEXT_BYTES):String {
+            if(length<0 || length>maxLength)throw StoreException("INVALID_TEXT_LENGTH")
             need(length)
             return (if(plain(length))java.lang.String(bytes,0,at,length) as String else exact(length)).also { at+=length }
         }
         /** Checks text like [string] does, without keeping it. */
-        fun check(length:Int) {
-            if(length<0 || length>MAX_TEXT_BYTES)throw StoreException("INVALID_TEXT_LENGTH")
+        fun check(length:Int,maxLength:Int=MAX_TEXT_BYTES) {
+            if(length<0 || length>maxLength)throw StoreException("INVALID_TEXT_LENGTH")
             need(length)
             if(!plain(length))exact(length)
             at+=length
@@ -239,16 +245,19 @@ object SnapshotCodec {
 
     /** [previousId] is the id of the entry before this one, or the snapshot's next id for the first. */
     private fun validateEntry(entry: Entry, previousId: Long) =
-        validateFields(entry.id,previousId,entry.timestamp,entry.text.length,entry.sensitive,entry.expiry,entry.pinned,entry.title,entry.folder)
+        validateFields(entry.id,previousId,entry.timestamp,entry.text.length,entry.sensitive,entry.expiry,entry.pinned,entry.title,entry.folder,
+            entry.encrypted,entry.passwordReminder)
 
     /** [textLength] is the text's length in characters, or in bytes, which is never less, where the text was not built. */
     private fun validateFields(id: Long, previousId: Long, timestamp: Long, textLength: Int, sensitive: Boolean, expiry: Expiry?,
-        pinned: Boolean, title: String?, folder: String?) {
+        pinned: Boolean, title: String?, folder: String?, encrypted:Boolean=false, reminder:String?=null) {
         if (id <= 0 || id >= previousId || timestamp < 0 || textLength == 0) throw StoreException("INVALID_ENTRY")
         // decode already checked byte length and strict UTF-8. encode checks
         // byte length and surrogate validity while obtaining its text bytes.
-        if (textLength > MAX_TEXT_BYTES) throw StoreException("INVALID_TEXT")
+        if (textLength > (if(encrypted)MAX_ENCRYPTED_TEXT_BYTES else MAX_TEXT_BYTES)) throw StoreException("INVALID_TEXT")
         if(expiry!=null && (!sensitive || expiry.boot<0 || expiry.elapsed<=0))throw StoreException("INVALID_EXPIRY")
+        if(encrypted && reminder!=null && (reminder.length>MAX_CLIP_REMINDER_LENGTH || utf8Length(reminder)>MAX_CLIP_REMINDER_BYTES) ||
+            !encrypted && reminder!=null)throw StoreException("INVALID_CLIP_REMINDER")
         if(pinned && sensitive)throw StoreException("INVALID_ENTRY")
         if(title!=null && (title.isEmpty() || title.length>MAX_TITLE_LENGTH) ||
             folder!=null && (folder.isEmpty() || folder.length>MAX_FOLDER_LENGTH))throw StoreException("INVALID_ENTRY")

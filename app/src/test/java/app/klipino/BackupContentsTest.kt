@@ -67,6 +67,26 @@ class BackupContentsTest {
         assertFalse(json.contains("settings") || json.contains("sensitive") || json.contains("expires"))
     }
 
+    @Test fun encryptedClipsAndRemindersSurvivePasswordProtectedBackups() {
+        val encrypted=ExportEntry(ClipCipher.encrypt("private body","clip password".toCharArray()),wall,false,
+            title="Visible title",encrypted=true,passwordReminder="a phrase")
+        val bytes=encrypt(listOf(encrypted))
+        assertEquals(5,bytes[4].toInt())
+        BackupCodec.open(ByteArrayInputStream(bytes),password).use { opened ->
+            assertEquals(listOf(encrypted),opened.entries)
+        }
+        val withImage=encrypt(listOf(encrypted),listOf(image(9,12)))
+        assertEquals(6,withImage[4].toInt())
+        BackupCodec.open(ByteArrayInputStream(withImage),password).use { opened ->
+            assertEquals(listOf(encrypted),opened.entries)
+            assertEquals(1,opened.imageCount)
+        }
+        val restored=HistoryExport.importItems(listOf(encrypted),wall).single()
+        assertTrue(restored.encrypted)
+        assertEquals("a phrase",restored.passwordReminder)
+        assertEquals("private body",ClipCipher.decrypt(restored.text,"clip password".toCharArray()))
+    }
+
     @Test fun backupsBeforeSettingsOpenWithoutThem() {
         // Older files have no settings: a restore then leaves every setting as it is.
         val old = ByteArrayOutputStream().also { BackupCodec.encrypt(entries.filterNot { it.sensitive }, password, it, wall, iterations = 10_000) }.toByteArray()
@@ -91,6 +111,9 @@ class BackupContentsTest {
         assertEquals(listOf("Work", "Home"), parsed.folderOrder)
         assertNull(BackupSettings.parse(mapOf("history" to mapOf("limit" to 3.0)))!!.history)
         assertNull(BackupSettings.parse("not settings"))
+        val manyFolderLocks=FolderLockPrefs.encode((0 until 150).map { "folder-$it" })
+        val parsedFolderLocks=BackupSettings.parse(mapOf("app" to mapOf("strings" to mapOf("folder_lock_folders" to manyFolderLocks))))!!
+        assertEquals(FolderLockPrefs.decode(manyFolderLocks),FolderLockPrefs.decode(parsedFolderLocks.app["folder_lock_folders"] as? String))
     }
 
     @Test fun mergeKeepsEveryProtectionThatIsOnHere() {
@@ -109,9 +132,9 @@ class BackupContentsTest {
         val many = (0 until MAX_EXCLUDED_APPS).map { "b$it" }
         assertTrue(HistorySettings(excludedApps = many).restoredOver(HistorySettings(excludedApps = listOf("mine"))).first.excludedApps.let { it.size == MAX_EXCLUDED_APPS && it[0] == "mine" })
 
-        val stored = mapOf<String, Any?>("app_lock" to true, "allow_screenshots" to false, "hide_recents" to true, "hide_sensitive" to true,
+        val stored = mapOf<String, Any?>("app_lock" to true, "folder_lock_enabled" to true, "allow_screenshots" to false, "hide_recents" to true, "hide_sensitive" to true,
             "exclude_sensitive_search" to true, "backup_sensitive" to false, "lock_after" to "1")
-        val app = BackupSettings.mergeApp(stored::get, mapOf("app_lock" to false, "allow_screenshots" to true, "hide_recents" to false, "hide_sensitive" to false,
+        val app = BackupSettings.mergeApp(stored::get, mapOf("app_lock" to false, "folder_lock_enabled" to false, "allow_screenshots" to true, "hide_recents" to false, "hide_sensitive" to false,
             "exclude_sensitive_search" to false, "backup_sensitive" to true, "lock_after" to "5", "mode" to "dark", "welcome_seen" to true), screenLock = true)
         assertEquals(mapOf("mode" to "dark"), app.write)
         // A shorter "Lock again" here is kept too, and listed.
@@ -132,6 +155,27 @@ class BackupContentsTest {
         assertTrue(same.kept.isEmpty()); assertFalse(same.lockNeedsScreenLock)
         assertEquals(mapOf("backup_sensitive" to false), BackupSettings.mergeApp(mapOf<String, Any?>("backup_sensitive" to true)::get,
             mapOf("backup_sensitive" to false), screenLock = true).write)
+    }
+
+    @Test fun folderLockPreferencesRoundTripAndMergeWithoutDroppingLocalFolders() {
+        val folders = linkedSetOf("Work", "Names.with.periods", "İş", "work")
+        val encoded = FolderLockPrefs.encode(folders)
+        assertEquals(setOf("İş", "Work", "Names.with.periods"), FolderLockPrefs.decode(encoded))
+        assertTrue(FolderLockPrefs.decode("not-valid-base64!").isEmpty())
+
+        val local = mapOf<String, Any?>(
+            "folder_lock_enabled" to true,
+            "folder_lock_folders" to FolderLockPrefs.encode(listOf("Local", "Work")),
+            "folder_lock_after" to "1"
+        )
+        val incoming = mapOf<String, Any>(
+            "folder_lock_enabled" to false,
+            "folder_lock_folders" to FolderLockPrefs.encode(listOf("Work", "Travel")),
+            "folder_lock_after" to "5"
+        )
+        val merged = BackupSettings.mergeApp(local::get, incoming, screenLock = true)
+        assertEquals(mapOf("folder_lock_folders" to FolderLockPrefs.encode(listOf("Local", "Work", "Travel"))), merged.write)
+        assertEquals(listOf("folder_lock_enabled", "folder_lock_after"), merged.kept)
     }
 
     @Test fun recorderSettingsRestoreWithoutDeletingAnything() {

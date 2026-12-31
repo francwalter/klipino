@@ -11,6 +11,7 @@ import app.klipino.core.*
 import app.klipino.daemon.ClipboardUserService
 import app.klipino.ipc.IClipboardDaemon
 import app.klipino.ipc.IHistoryObserver
+import app.klipino.ui.FolderLock
 import rikka.shizuku.Shizuku
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -32,10 +33,10 @@ class DaemonClient(private val context: Context) {
     data class Row(val id:Long,val time:Long,val preview:String,val sensitive:Boolean=false,val expiry:Expiry?=null,
         val pinned:Boolean=false,val title:String?=null,val folder:String?=null,
         /** The preview is the whole text, so it can be copied without another read. */
-        val complete:Boolean=false)
+        val complete:Boolean=false,val encrypted:Boolean=false)
     data class Page(val status:Bundle,val rows:List<Row>,val total:Int,val generation:Long,val offline:Boolean,val issue:String="")
     data class TextResult(val text:String?,val issue:String="",val sensitive:Boolean=false,val expiry:Expiry?=null,
-        val pinned:Boolean=false,val title:String?=null,val folder:String?=null)
+        val pinned:Boolean=false,val title:String?=null,val folder:String?=null,val encrypted:Boolean=false,val passwordReminder:String?=null)
     /** Which entries a page shows. */
     data class Filter(val pinnedOnly:Boolean=false,val folder:String?=null)
     // Asynchronous messages are not held behind a pending layout pass, so history updates show a frame sooner.
@@ -328,14 +329,15 @@ class DaemonClient(private val context: Context) {
         val marked=bundle.getBooleanArray("sensitive")
         val boots=bundle.getIntArray("expiryBoots")
         val deadlines=bundle.getLongArray("expiryTimes")
-        val pinned=bundle.getBooleanArray("pinned");val complete=bundle.getBooleanArray("complete")
+        val pinned=bundle.getBooleanArray("pinned");val complete=bundle.getBooleanArray("complete");val encrypted=bundle.getBooleanArray("encrypted")
         val titles=bundle.getStringArray("titles");val folders=bundle.getStringArray("entryFolders")
         return ids.indices.map { i -> Row(ids[i],times[i],previews[i],marked?.getOrNull(i)?:false,
             deadlines?.getOrNull(i)?.takeIf { it>0 }?.let { Expiry(boots?.getOrNull(i)?:-1,it) },
-            pinned?.getOrNull(i)?:false,titles?.getOrNull(i),folders?.getOrNull(i),complete?.getOrNull(i)?:false) }
+            pinned?.getOrNull(i)?:false,titles?.getOrNull(i),folders?.getOrNull(i),complete?.getOrNull(i)?:false,encrypted?.getOrNull(i)?:false) }
     }
-    private fun row(entry:Entry,query:String,shown:Boolean)=Row(entry.id,entry.timestamp,listPreview(entry.text,query,entry.sensitive,shown),entry.sensitive,entry.expiry,
-        entry.pinned,entry.title,entry.folder,!entry.sensitive && entry.text.length<=180)
+    private fun row(entry:Entry,query:String,shown:Boolean)=Row(entry.id,entry.timestamp,
+        if(entry.encrypted)context.getString(R.string.clip_encrypted) else listPreview(entry.text,query,entry.sensitive,shown),
+        entry.sensitive,entry.expiry,entry.pinned,entry.title,entry.folder,!entry.sensitive && !entry.encrypted && entry.text.length<=180,entry.encrypted)
     private fun policy(bundle:Bundle,snapshot:Snapshot) {
         bundle.putBoolean("captureSensitive",snapshot.captureSensitive)
         bundle.putBoolean("autoDeleteSensitive",snapshot.autoDeleteSensitive)
@@ -540,7 +542,9 @@ class DaemonClient(private val context: Context) {
             val result=try {
                 if(service!=null && service.asBinder().isBinderAlive) {
                     // Status and rows arrive in one call.
-                    val page=service.view(query.take(512),offset,count,flags(filter),filter.folder)
+                    val excluded=FolderLock.lockedFolders(context)
+                    val page=if(excluded.isEmpty())service.view(query.take(512),offset,count,flags(filter),filter.folder)
+                        else service.viewExcluding(query.take(512),offset,count,flags(filter),filter.folder,excluded.toTypedArray())
                     if(!page.getBoolean("ok")) Page(page,emptyList(),0,0,false,page.getString("issue")?:"READ_FAILED")
                     else Page(page,rows(page),page.getInt("total"),page.getLong("generation"),false)
                 } else {
@@ -555,7 +559,8 @@ class DaemonClient(private val context: Context) {
             noteAge(result)
             main.post { if(token==pageReads.latest.get()) {
                 stamp(result.status)
-                callback(result.copy(rows=result.rows.filterNot { expired(it.expiry) }))
+                val locked=FolderLock.lockedFolders(context)
+                callback(result.copy(rows=result.rows.filterNot { expired(it.expiry) || it.folder?.let { folder -> locked.any { it.equals(folder,ignoreCase=true) } }==true }))
             } }
         }
     }
@@ -657,7 +662,9 @@ class DaemonClient(private val context: Context) {
         reads.execute {
             val result=try {
                 if(service!=null && service.asBinder().isBinderAlive) {
-                    val page=service.view(query.take(512),0,count,flags(filter),filter.folder)
+                    val excluded=FolderLock.lockedFolders(context)
+                    val page=if(excluded.isEmpty())service.view(query.take(512),0,count,flags(filter),filter.folder)
+                        else service.viewExcluding(query.take(512),0,count,flags(filter),filter.folder,excluded.toTypedArray())
                     if(!page.getBoolean("ok")) Page(page,emptyList(),0,0,false,page.getString("issue")?:"READ_FAILED")
                     else Page(page,rows(page),page.getInt("total"),page.getLong("generation"),false)
                 } else offlinePage(query,0,filter,count)
@@ -665,7 +672,8 @@ class DaemonClient(private val context: Context) {
             noteAge(result)
             main.post {
                 stamp(result.status)
-                callback(result.copy(rows=result.rows.filterNot { expired(it.expiry) }))
+                val locked=FolderLock.lockedFolders(context)
+                callback(result.copy(rows=result.rows.filterNot { expired(it.expiry) || it.folder?.let { folder -> locked.any { it.equals(folder,ignoreCase=true) } }==true }))
             }
         }
     }
@@ -673,14 +681,18 @@ class DaemonClient(private val context: Context) {
      * For the home screen widget: a page, or one entry, straight from the recorder on the caller's thread, never from the
      * saved file. Null while it is not connected or when the read fails; a recorder that died on the way is noticed as on any read.
      */
-    fun livePage(pinnedOnly:Boolean,offset:Int,count:Int):Page?=live { service ->
+    fun livePage(pinnedOnly:Boolean,offset:Int,count:Int,excludeFolders:Set<String> = emptySet()):Page?=live { service ->
         // Never with VIEW_SENSITIVE_TEXT: the widget shows no sensitive text, whatever the app's own list shows.
-        val page=service.view("",offset,count,if(pinnedOnly)VIEW_PINNED else 0,null)
+        val flags=if(pinnedOnly)VIEW_PINNED else 0
+        val page=if(excludeFolders.isEmpty())service.view("",offset,count,flags,null)
+            else service.viewExcluding("",offset,count,flags,null,excludeFolders.toTypedArray())
         if(page.getBoolean("ok"))Page(page,rows(page),page.getInt("total"),page.getLong("generation"),false) else null
     }
     fun liveText(id:Long):TextResult?=live { service ->
         val entry=service.entry(id)
-        if(entry.getBoolean("ok"))TextResult(entry.getString("text"),sensitive=entry.getBoolean("sensitive"),pinned=entry.getBoolean("pinned"),title=entry.getString("title")) else null
+        if(entry.getBoolean("ok"))TextResult(entry.getString("text"),sensitive=entry.getBoolean("sensitive"),pinned=entry.getBoolean("pinned"),
+            title=entry.getString("title"),folder=entry.getString("folder"),encrypted=entry.getBoolean("encrypted"),
+            passwordReminder=entry.getString("passwordReminder")) else null
     }
     private fun <T> live(read:(IClipboardDaemon)->T?):T? {
         val service=remote ?: return null
@@ -701,14 +713,17 @@ class DaemonClient(private val context: Context) {
         val snapshot=savedHistory()
         historyBoot=AndroidHistoryClock(context).now().boot
         val flags=flags(filter);val noSensitive=flags and VIEW_NO_SENSITIVE!=0;val wanted=TextQuery(query)
+        val locked=FolderLock.lockedFolders(context)
         val matched=snapshot.entries.filter { entry ->
             (!filter.pinnedOnly || entry.pinned) && inFolder(entry,filter.folder) &&
+                entry.folder?.let { name -> locked.none { it.equals(name,ignoreCase=true) } } != false &&
                 (query.isEmpty() || !(noSensitive && entry.sensitive) && (wanted.inside(entry.text) || entry.title?.let(wanted::inside)==true))
         }
         val status=Bundle().apply {
-            putInt("count",snapshot.entries.size);putInt("limit",snapshot.limit);putBoolean("paused",snapshot.paused)
-            putInt("pinnedCount",snapshot.entries.count { it.pinned })
-            putInt("protectedCount",snapshot.entries.count { it.isProtected })
+            val visible=snapshot.entries.filter { it.folder?.let { name -> locked.none { it.equals(name,ignoreCase=true) } } != false }
+            putInt("count",visible.size);putInt("limit",snapshot.limit);putBoolean("paused",snapshot.paused)
+            putInt("pinnedCount",visible.count { it.pinned })
+            putInt("protectedCount",visible.count { it.isProtected })
             putStringArray("folders",snapshot.entries.mapNotNullTo(java.util.TreeSet(String.CASE_INSENSITIVE_ORDER)) { it.folder }.toTypedArray())
             putInt("maxAgeDays",snapshot.maxAgeDays);putInt("storageMb",snapshot.storageMb);putInt("cleanFlags",snapshot.cleanFlags)
             putStringArray("excludedApps",snapshot.excludedApps.toTypedArray())
@@ -774,14 +789,16 @@ class DaemonClient(private val context: Context) {
             historyBoot=AndroidHistoryClock(context).now().boot
             fun offlineText():TextResult {
                 val entry=savedHistory().entries.firstOrNull { it.id==id }
-                return TextResult(entry?.text,sensitive=entry?.sensitive?:false,expiry=entry?.expiry,pinned=entry?.pinned?:false,title=entry?.title,folder=entry?.folder)
+                return TextResult(entry?.text,sensitive=entry?.sensitive?:false,expiry=entry?.expiry,pinned=entry?.pinned?:false,
+                    title=entry?.title,folder=entry?.folder,encrypted=entry?.encrypted?:false,passwordReminder=entry?.passwordReminder)
             }
             val value=try {
                 if(service!=null && service.asBinder().isBinderAlive) {
                     val entry=service.entry(id)
                     if(entry.getBoolean("ok"))TextResult(entry.getString("text"),sensitive=entry.getBoolean("sensitive"),
                         expiry=entry.getLong("expiryTime").takeIf { it>0 }?.let { Expiry(entry.getInt("expiryBoot",-1),it) },
-                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"))
+                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"),
+                        encrypted=entry.getBoolean("encrypted"),passwordReminder=entry.getString("passwordReminder"))
                     else TextResult(null,entry.getString("issue","HISTORY_READ_FAILED").orEmpty())
                 }else offlineText()
             } catch(t:Exception) {
@@ -790,7 +807,10 @@ class DaemonClient(private val context: Context) {
                     try { offlineText() } catch(failure:Exception){TextResult(null,readIssue(failure))}
                 }else TextResult(null,readIssue(t))
             }
-            main.post { callback(if(expired(value.expiry))value.copy(text=null) else value) }
+            main.post {
+                val hidden=FolderLock.isLocked(context,value.folder)
+                callback(if(expired(value.expiry))value.copy(text=null) else if(hidden)value.copy(text=null,issue="FOLDER_LOCKED") else value)
+            }
         }
     }
     /** Full texts for several entries, in the given order; missing ones are left out. */
@@ -803,13 +823,17 @@ class DaemonClient(private val context: Context) {
                     if(!entry.getBoolean("ok"))null
                     else id to TextResult(entry.getString("text"),sensitive=entry.getBoolean("sensitive"),
                         expiry=entry.getLong("expiryTime").takeIf { it>0 }?.let { Expiry(entry.getInt("expiryBoot",-1),it) },
-                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"))
+                        pinned=entry.getBoolean("pinned"),title=entry.getString("title"),folder=entry.getString("folder"),
+                        encrypted=entry.getBoolean("encrypted"),passwordReminder=entry.getString("passwordReminder"))
                 } else {
                     val byId=savedHistory().entries.associateBy { it.id }
-                    ids.mapNotNull { id -> byId[id]?.let { id to TextResult(it.text,sensitive=it.sensitive,expiry=it.expiry,pinned=it.pinned,title=it.title,folder=it.folder) } }
+                    ids.mapNotNull { id -> byId[id]?.let { id to TextResult(it.text,sensitive=it.sensitive,expiry=it.expiry,pinned=it.pinned,
+                        title=it.title,folder=it.folder,encrypted=it.encrypted,passwordReminder=it.passwordReminder) } }
                 }
             } catch (_:Exception) { emptyList() }
-            main.post { callback(result.filter { it.second.text!=null && !expired(it.second.expiry) }) }
+            main.post {
+                callback(result.filter { it.second.text!=null && !expired(it.second.expiry) && !FolderLock.isLocked(context,it.second.folder) })
+            }
         }
     }
     /** Restores entries through the recorder in Binder-sized batches, merged in one save at the end; [inOrder] keeps their order. */

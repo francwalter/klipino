@@ -17,6 +17,7 @@
     <string name="copy_hint">Tap to copy and return · Hold to select</string>
     <string name="stay_hint">Tap to copy · Hold to select</string>
     <string name="recording">Recording</string>
+    <string name="notification_status_title">%1$s: %2$s</string>
     <string name="connecting">Connecting…</string>
     <string name="checking_storage">Checking recorder and storage.</string>
     <string name="paused">Recording paused</string>
@@ -57,6 +58,7 @@
     <string name="setup_help">Setup guide</string>
     <string name="pause_recording">Pause recording</string>
     <string name="resume_recording">Resume recording</string>
+    <string name="refresh_notification">Refresh notification</string>
     <string name="history_limit">History limit</string>
     <string name="add_tile_menu">Add the Klipino tile</string>
     <string name="connection_test">Connection test</string>

@@ -5,6 +5,7 @@ import android.content.Intent
 import app.klipino.client.ImageStore
 import app.klipino.client.RecorderAlerts
 import app.klipino.core.BackupSettings
+import app.klipino.core.FolderLockPrefs
 import app.klipino.core.HistorySettings
 import app.klipino.core.Snapshot
 
@@ -48,11 +49,15 @@ internal object SettingsBackup {
             "hide_sensitive"->app.hideSensitive
             "exclude_sensitive_search"->app.excludeSensitiveSearch
             "lock_after"->app.lockAfter.toString()
+            "folder_lock_enabled"->app.folderLockEnabled
+            "folder_lock_folders"->app.saved(key) ?: FolderLockPrefs.encode(app.folderLockFolders)
+            "folder_lock_after"->app.folderLockAfter.toString()
             else->app.saved(key)
         } }
         val merge=BackupSettings.mergeApp(here,settings.app,AppLock.available(context))
         val changed=merge.write.any { (key,value) -> app.saved(key)!=value }
         app.restore(merge.write)
+        if (merge.write.keys.any { it.startsWith("folder_lock_") }) FolderLock.configurationChanged()
         // Re-check under the same lock as ImageStore.keep: a picture can arrive while the preview is open.
         var keptImages=false
         settings.imageLimit?.takeIf { it in ImageStore.LIMITS }?.let { limit ->

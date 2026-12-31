@@ -21,6 +21,7 @@ import app.klipino.core.noticeButtons
 import app.klipino.ui.AppLock
 import app.klipino.ui.AppSettings
 import app.klipino.ui.ClipboardPayload
+import app.klipino.ui.FolderLock
 import app.klipino.ui.MainActivity
 import app.klipino.ui.RecorderWords
 
@@ -134,6 +135,7 @@ class RecordingRecoveryService : Service() {
             val text=result.getString("text")
             if(locked())message(R.string.locked_title)
             else if(!result.getBoolean("ok"))message(R.string.copy_failed_title)
+            else if(FolderLock.isLocked(this,result.getString("folder")))return@command
             else if(text==null)message(R.string.previous_unavailable)
             else try {
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipboardPayload.text(getString(R.string.app_name),text))
@@ -153,13 +155,21 @@ class RecordingRecoveryService : Service() {
         val open=PendingIntent.getActivity(this,7,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop=PendingIntent.getService(this,8,Intent(this,RecordingRecoveryService::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         if(alerting)RecorderAlerts.channel(this)
-        val builder=Notification.Builder(this,if(alerting)RecorderAlerts.CHANNEL else CHANNEL).setSmallIcon(R.drawable.ic_klipino_system)
+        val builder=Notification.Builder(this,if(alerting)RecorderAlerts.CHANNEL else CHANNEL).setSmallIcon(AppSettings(this).notificationIconOption.drawable)
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(!sound).setShowWhen(false)
             .setVisibility(if(alerting)Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_SECRET)
         // The state under its one name, with its one way out: Resume while paused, the service app while that is not running, and so on.
-        if(stopFailed)builder.setContentTitle(getString(R.string.recovery_stop_failed)) else RecorderAlerts.describe(this,builder,state)
+        if(stopFailed)builder.setContentTitle(RecorderWords.notificationTitle(this,getString(R.string.recovery_stop_failed))) else RecorderAlerts.describe(this,builder,state)
         failure.takeIf { it!=0 && !stopFailed }?.let { getString(it).let { text -> builder.setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)) } }
-        for(button in noticeButtons(state,AppSettings(this).notificationActions)) when(button) {
+        val preferences=AppSettings(this)
+        var actions=preferences.notificationActions
+        val appLaunch=preferences.notificationAppPackage?.let { packageManager.getLaunchIntentForPackage(it) }
+        if(NoticeButton.OPEN_APP in actions && appLaunch==null) {
+            preferences.notificationAppPackage=null
+            actions=actions-NoticeButton.OPEN_APP
+            preferences.notificationActions=actions
+        }
+        for(button in noticeButtons(state,actions)) when(button) {
             // The state's way out (Resume while paused) was added with its name.
             NoticeButton.WAY_OUT->{}
             NoticeButton.PAUSE->builder.addAction(Notification.Action.Builder(null,getString(R.string.notice_pause),
@@ -184,6 +194,10 @@ class RecordingRecoveryService : Service() {
             NoticeButton.COPY_DATE->builder.addAction(Notification.Action.Builder(null,getString(R.string.copy_date),
                 PendingIntent.getService(this,14,Intent(this,RecordingRecoveryService::class.java).setAction(COPY_DATE),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
+            NoticeButton.OPEN_APP->appLaunch?.let { launch ->
+                builder.addAction(Notification.Action.Builder(null,getString(R.string.notification_open_app),
+                    PendingIntent.getActivity(this,17,launch,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
+            }
         }
         return builder.build()
     }

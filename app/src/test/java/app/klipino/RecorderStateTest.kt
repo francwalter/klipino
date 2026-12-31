@@ -87,6 +87,14 @@ class RecorderStateTest {
         assertEquals(listOf(NoticeButton.PAUSE,NoticeButton.QUICK_COPY,NoticeButton.COPY_DATE),noticeButtons(Situation.RECORDING,withDate))
         assertNull(updateNoticeActions(withDate,NoticeButton.WAY_OUT,true))
     }
+    @Test fun openingAnAppIsConfigurableAndRespectsTheThreeActionLimit() {
+        val withoutCopy=updateNoticeActions(DEFAULT_NOTICE_ACTIONS,NoticeButton.QUICK_COPY,false)!!
+        val withApp=updateNoticeActions(withoutCopy,NoticeButton.OPEN_APP,true)!!
+        assertEquals(setOf(NoticeButton.PAUSE,NoticeButton.STOP,NoticeButton.OPEN_APP),withApp)
+        assertEquals(listOf(NoticeButton.PAUSE,NoticeButton.STOP,NoticeButton.OPEN_APP),noticeButtons(Situation.RECORDING,withApp))
+        val withWayOut=setOf(NoticeButton.QUICK_COPY,NoticeButton.STOP,NoticeButton.OPEN_APP)
+        assertEquals(listOf(NoticeButton.WAY_OUT,NoticeButton.STOP,NoticeButton.OPEN_APP),noticeButtons(Situation.PAUSED,withWayOut))
+    }
     @Test fun wayOutAndConfiguredActionsNeverExceedTheNotificationLimit() {
         val selected=setOf(NoticeButton.QUICK_COPY,NoticeButton.STOP,NoticeButton.COPY_DATE)
         val expected=listOf(NoticeButton.WAY_OUT,NoticeButton.STOP,NoticeButton.COPY_DATE)

@@ -71,6 +71,7 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
     private var populatedHeight=0
     private var nextNotice:Int?=null
     private var shown=emptyList<DaemonClient.Row>()
+    private var protectedContentVisible=false
     private var failureId=-1L
     private var failureExpiry:Expiry?=null
     private val expire=Runnable {
@@ -84,7 +85,11 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
     }
     private val preferences=SharedPreferences.OnSharedPreferenceChangeListener { _,_ ->
         if(closed)return@OnSharedPreferenceChangeListener
-        if(!settings.tileEnabled)dismiss() else ScreenPrivacy.apply(window,settings)
+        if(!settings.tileEnabled)dismiss() else {
+            ScreenPrivacy.apply(window,settings)
+            if(protectedContentVisible)window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            chipKey=null;refresh()
+        }
     }
     /** The reasons Android gives when the user goes Home or opens Recents. */
     private val LEAVING=setOf("homekey","recentapps")
@@ -290,7 +295,7 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
         // Before Android 13 there is no "not exported" flag, and before Android 12 any app may send the second
         // action: a sender permission that only the system holds keeps other apps from closing this panel.
         else context.applicationContext.registerReceiver(locked,leaving,"android.permission.STATUS_BAR_SERVICE",null)
-        observing=true;AppLock.shown();main.post(reload)
+        observing=true;AppLock.shown();FolderLock.shown(context);main.post(reload)
         loadImages()
     }
     private fun loadImages() { if(imagesOn)ImageStrip.load(context,main,12) { items -> if(!closed) { images.show(items);showImages() } } }
@@ -299,7 +304,7 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
         if(observing) {
             client.removeListener(changed);settings.unregister(preferences);context.applicationContext.unregisterComponentCallbacks(turned)
             try { context.applicationContext.unregisterReceiver(locked) } catch (_:Exception) { }
-            observing=false;AppLock.left()
+            observing=false;AppLock.left();FolderLock.left()
         }
     }
     private var pasteOnClose=false
@@ -324,13 +329,14 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
         if(!wanted && filter!=DaemonClient.Filter() || filter.pinnedOnly && !pinned || filter.folder!=null && folders.none { it.equals(filter.folder,ignoreCase=true) }) {
             filter=DaemonClient.Filter();return true
         }
-        val key=listOf(wanted,pinned,folders,filter,ChipColorStore(context).signature(folders))
+        val key=listOf(wanted,pinned,folders,filter,ChipColorStore(context).signature(folders),FolderLock.signature(context))
         if(key==chipKey)return false
         val scrolled=ClipViews.chipsScrolled(chips)
         chipKey=key;chips.removeAllViews();ClipViews.filtersShown=wanted
         chips.visibility=if(wanted)View.VISIBLE else View.GONE
         if(wanted)chips.addView(ClipViews.filters(context,context.getString(R.string.filter_all),pinned,folders,filter,scrolled,dp(20)) { next ->
-            filter=next;nextNotice=null;refresh()
+            if(next.folder!=null && FolderLock.isLocked(context,next.folder))openApp()
+            else { filter=next;nextNotice=null;refresh() }
         })
         return false
     }
@@ -349,6 +355,10 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
             if(query!=search.text.toString().trim() || chosen!=filter || page.issue.isEmpty() && showFilters(page.status)){dirty=false;main.post(reload);return@read}
             rows.removeAllViews();searchBox.visibility=if(settings.quickSearch)View.VISIBLE else View.GONE;chips.visibility=if(chips.childCount>0)View.VISIBLE else View.GONE
             shown=page.rows.filterNot { client.expired(it.expiry) };scheduleExpiry();noTexts=shown.isEmpty()
+            if(settings.folderLockEnabled && shown.any { FolderLock.isConfigured(context,it.folder) }) {
+                protectedContentVisible=true
+                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
             val plain=query.isEmpty() && chosen==DaemonClient.Filter() && page.issue.isEmpty()
             // One result: the pinned entries that lead the plain list become shortcuts, the rest stay rows. While the keyboard
             // leaves a short window little room the shortcuts give way, as the chips do, and the pinned stay the first rows.
@@ -420,11 +430,27 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
             if(text==null || client.expired(result.expiry)) {
                 copyFailure=false;failureId=-1;failureExpiry=null;nextNotice=R.string.quick_missing;refresh();return@getText
             }
+            if(result.encrypted) {
+                copying=true
+                ClipPasswordDialogs.unlock(context,text,result.passwordReminder,done={ plain,password ->
+                    password.close()
+                    copying=false
+                    if(!closed && request==token && isShowing)writeCopy(id,result.copy(text=plain,encrypted=false,passwordReminder=null))
+                },cancelled={ copying=false })
+                return@getText
+            }
             writeCopy(id,result)
+        }
+    }
+    private fun applyFolderPrivacy(folder:String?) {
+        if(settings.folderLockEnabled && FolderLock.isConfigured(context,folder)) {
+            protectedContentVisible=true
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
     private fun writeCopy(id:Long,result:DaemonClient.TextResult) {
         if(closed || !isShowing || !unlocked())return
+        applyFolderPrivacy(result.folder)
         val text=result.text
         if(text==null || client.expired(result.expiry)){copyFailure=false;nextNotice=R.string.quick_missing;refresh();return}
         try {
@@ -443,15 +469,23 @@ class QuickCopyDialog(base:Context,private val openHistory:(fix:Boolean)->Unit):
                 if(closed || !copyFailure || failureId!=id)return@getText
                 val text=result.text
                 if(text==null || client.expired(result.expiry)) { copyFailure=false;rows.removeAllViews();refresh();return@getText }
-                failureExpiry=result.expiry;scheduleExpiry();rows.removeAllViews()
-                rows.addView(label(text,16f,announce=false).apply {
-                    setTextIsSelectable(true);isSaveEnabled=false
-                    ClipboardPayload.protectSelection(this,client,id){copyFailure=false;rows.removeAllViews();refresh()}
-                })
-                action(R.string.port_retry){copy(id)}
-                action(R.string.back){showCopyFailure(id,result.expiry)}
+                if(result.encrypted) {
+                    ClipPasswordDialogs.unlock(context,text,result.passwordReminder,done={ plain,password ->
+                        password.close()
+                        if(!closed && copyFailure && failureId==id)showCopyFailureText(id,result,plain)
+                    })
+                } else showCopyFailureText(id,result,text)
             }
         }
         action(R.string.cancel){copyFailure=false;failureId=-1;failureExpiry=null;refresh()}
+    }
+    private fun showCopyFailureText(id:Long,result:DaemonClient.TextResult,text:String) {
+        failureExpiry=result.expiry;scheduleExpiry();rows.removeAllViews()
+        rows.addView(label(text,16f,announce=false).apply {
+            setTextIsSelectable(true);isSaveEnabled=false
+            if(!result.encrypted)ClipboardPayload.protectSelection(this,client,id){copyFailure=false;rows.removeAllViews();refresh()}
+        })
+        action(R.string.port_retry){copy(id)}
+        action(R.string.back){showCopyFailure(id,result.expiry)}
     }
 }

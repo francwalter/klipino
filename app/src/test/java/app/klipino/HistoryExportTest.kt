@@ -315,7 +315,7 @@ class HistoryExportTest {
         val bytes = backup(emptyList())
         for (other in listOf(random, byteArrayOf(), "CHB".toByteArray(), bytes.copyOf(20), export(Format.JSON)))
             assertEquals("NOT_A_BACKUP", reason { restore(other) })
-        for (version in listOf(0, 5, 127)) assertEquals("UNSUPPORTED_VERSION", reason { restore(bytes.copyOf().apply { this[4] = version.toByte() }) })
+        for (version in listOf(0, 7, 127)) assertEquals("UNSUPPORTED_VERSION", reason { restore(bytes.copyOf().apply { this[4] = version.toByte() }) })
         // Relabelling a text backup as one with images, or with sensitive text, changes what every chunk is checked against.
         for (version in 2..4) assertEquals("WRONG_PASSWORD_OR_DAMAGED", reason { restore(bytes.copyOf().apply { this[4] = version.toByte() }) })
         for (iterations in listOf(0, 9_999, 10_000_001, -1)) {

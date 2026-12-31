@@ -60,6 +60,7 @@ data class BackupSettings(
     class AppMerge(val write: Map<String, Any>, val kept: List<String>, val lockNeedsScreenLock: Boolean)
 
     companion object {
+        private const val MAX_FOLDER_LOCK_PREF_CHARS = 100_000
         /** Keys of preferences that belong to the phone they were set on. */
         private val DEVICE_KEYS = setOf("tile_enabled", "background_suggestion")
         /** Words of a key, between underscores, that mark it as this phone's. */
@@ -68,7 +69,7 @@ data class BackupSettings(
         fun transferable(key: String) = key !in DEVICE_KEYS && key.split('_').none { it in DEVICE_WORDS }
 
         /** App preferences that protect what is on this phone, with the value that means on. A restore never turns one off. */
-        val PROTECTIONS = linkedMapOf("app_lock" to true, "allow_screenshots" to false, "hide_recents" to true,
+        val PROTECTIONS = linkedMapOf("app_lock" to true, "folder_lock_enabled" to true, "allow_screenshots" to false, "hide_recents" to true,
             "hide_sensitive" to true, "exclude_sensitive_search" to true, "backup_sensitive" to false)
 
         /**
@@ -90,6 +91,12 @@ data class BackupSettings(
                     on != null && here(key) == on && value != on -> kept += key
                     key == "app_lock" && value == true && !screenLock -> waits = true
                     key == "lock_after" && here("app_lock") == true &&
+                        ((value as? String)?.toIntOrNull() ?: Int.MAX_VALUE) > ((here(key) as? String)?.toIntOrNull() ?: 0) -> kept += key
+                    key == "folder_lock_folders" -> {
+                        val merged = FolderLockPrefs.union(here(key) as? String, value as? String)
+                        if (merged != here(key)) write[key] = merged
+                    }
+                    key == "folder_lock_after" && here("folder_lock_enabled") == true &&
                         ((value as? String)?.toIntOrNull() ?: Int.MAX_VALUE) > ((here(key) as? String)?.toIntOrNull() ?: 0) -> kept += key
                     else -> write[key] = value
                 }
@@ -116,14 +123,14 @@ data class BackupSettings(
             }
             val app = LinkedHashMap<String, Any>()
             (map["app"] as? Map<*, *>)?.let { typed ->
-                fun each(kind: String, take: (Any?) -> Any?) = (typed[kind] as? Map<*, *>)?.forEach { (key, raw) ->
-                    if (key is String && key.length <= 100 && transferable(key) && app.size < MAX_APP_KEYS) take(raw)?.let { app[key] = it }
+                fun each(kind: String, take: (String, Any?) -> Any?) = (typed[kind] as? Map<*, *>)?.forEach { (key, raw) ->
+                    if (key is String && key.length <= 100 && transferable(key) && app.size < MAX_APP_KEYS) take(key,raw)?.let { app[key] = it }
                 }
-                each("booleans") { it as? Boolean }
-                each("strings") { (it as? String)?.takeIf { s -> s.length <= 1_000 } }
-                each("ints") { raw -> (raw as? Double)?.takeIf { it % 1.0 == 0.0 && it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }?.toInt() }
-                each("longs") { raw -> (raw as? Double)?.takeIf { it % 1.0 == 0.0 && it >= Long.MIN_VALUE && it <= Long.MAX_VALUE }?.toLong() }
-                each("floats") { raw -> (raw as? Double)?.takeIf { it.isFinite() }?.toFloat() }
+                each("booleans") { _, raw -> raw as? Boolean }
+                each("strings") { key, raw -> (raw as? String)?.takeIf { it.length <= if (key == "folder_lock_folders") MAX_FOLDER_LOCK_PREF_CHARS else 1_000 } }
+                each("ints") { _, raw -> (raw as? Double)?.takeIf { it % 1.0 == 0.0 && it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }?.toInt() }
+                each("longs") { _, raw -> (raw as? Double)?.takeIf { it % 1.0 == 0.0 && it >= Long.MIN_VALUE && it <= Long.MAX_VALUE }?.toLong() }
+                each("floats") { _, raw -> (raw as? Double)?.takeIf { it.isFinite() }?.toFloat() }
             }
             val images = map["images"] as? Map<*, *>
             val order = (map["folder_order"] as? List<*>).orEmpty().filterIsInstance<String>()

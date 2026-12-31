@@ -10,6 +10,7 @@ import app.klipino.ClipApplication
 import app.klipino.R
 import app.klipino.core.Situation
 import app.klipino.core.WayOut
+import app.klipino.ui.AppSettings
 import app.klipino.ui.MainActivity
 import app.klipino.ui.RecorderWords
 
@@ -51,7 +52,8 @@ object RecorderAlerts {
      */
     fun describe(context: Context, builder: Notification.Builder, state: Situation): Notification.Builder {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        builder.setContentTitle(RecorderWords.name(context, state))
+        val title = if (state == Situation.PAUSED) context.getString(R.string.notice_pause) else RecorderWords.name(context, state)
+        builder.setContentTitle(RecorderWords.notificationTitle(context, title))
         if (state.needsPerson) RecorderWords.meaning(context, state).let { builder.setContentText(it).setStyle(Notification.BigTextStyle().bigText(it)) }
         val label = RecorderWords.action(context, state) ?: return builder
         val manager = if (state.way != WayOut.OPEN_SERVICE_APP) null else try {
@@ -72,7 +74,7 @@ object RecorderAlerts {
             channel(context)
             val open = PendingIntent.getActivity(context, 11, Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            manager.notify(ID, describe(context, Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_klipino_system)
+            manager.notify(ID, describe(context, Notification.Builder(context, CHANNEL).setSmallIcon(AppSettings(context).notificationIconOption.drawable)
                 .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(!sound)
                 .setVisibility(Notification.VISIBILITY_PUBLIC), state).build())
             up = true
@@ -84,8 +86,8 @@ object RecorderAlerts {
     fun stopUnconfirmed(context: Context) {
         try {
             channel(context)
-            val notice = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_klipino_system)
-                .setContentTitle(context.getString(R.string.stop_unconfirmed))
+            val notice = Notification.Builder(context, CHANNEL).setSmallIcon(AppSettings(context).notificationIconOption.drawable)
+                .setContentTitle(RecorderWords.notificationTitle(context, context.getString(R.string.stop_unconfirmed)))
                 .setVisibility(Notification.VISIBILITY_SECRET).build()
             context.getSystemService(NotificationManager::class.java)?.notify(ID, notice)
         } catch (_: Exception) { }

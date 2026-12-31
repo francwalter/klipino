@@ -149,7 +149,7 @@ enum class Situation(val way: WayOut, val fault: Boolean = false) {
 }
 
 /** A button of the ongoing recorder notification. */
-enum class NoticeButton { WAY_OUT, PAUSE, QUICK_COPY, STOP, COPY_DATE, NEW_KLIP, SEARCH, COPY_PREVIOUS }
+enum class NoticeButton { WAY_OUT, PAUSE, QUICK_COPY, STOP, COPY_DATE, NEW_KLIP, SEARCH, COPY_PREVIOUS, OPEN_APP }
 
 val CONFIGURABLE_NOTICE_ACTIONS = NoticeButton.entries.filterNot { it == NoticeButton.WAY_OUT }
 val DEFAULT_NOTICE_ACTIONS = CONFIGURABLE_NOTICE_ACTIONS.take(3).toSet()
@@ -165,14 +165,15 @@ fun updateNoticeActions(current:Set<NoticeButton>,button:NoticeButton,enabled:Bo
  * The buttons of the ongoing recorder notification, in order: Pause, Quick copy and Stop while recording by default; Resume (the
  * state's way out), Quick copy and Stop while paused; Try again, Quick copy and Stop while the history is full, since
  * what is saved can still be copied; the way out, if there is one, and Stop otherwise. At most three buttons are returned,
- * and Pause and Resume are never shown together. A required way out uses one of the notification's three slots; when Copy date
- * is enabled it takes precedence over Quick copy for the remaining space, while Stop stays visible.
+ * and Pause and Resume are never shown together. A required way out uses one of the notification's three slots; Copy date and
+ * Open app take precedence over Quick copy for the remaining space, while Stop stays visible.
  */
 fun noticeButtons(state:Situation,enabledActions:Set<NoticeButton> = DEFAULT_NOTICE_ACTIONS):List<NoticeButton> {
     val selected=CONFIGURABLE_NOTICE_ACTIONS.filter { it in enabledActions }.take(MAX_NOTICE_ACTIONS).toSet()
     val hasWayOut=state.way!=WayOut.NONE
-    val order=if(hasWayOut && NoticeButton.COPY_DATE in selected)
-        listOf(NoticeButton.STOP,NoticeButton.COPY_DATE,NoticeButton.QUICK_COPY,NoticeButton.NEW_KLIP,NoticeButton.SEARCH,NoticeButton.COPY_PREVIOUS)
+    val order=if(hasWayOut && (NoticeButton.COPY_DATE in selected || NoticeButton.OPEN_APP in selected))
+        listOf(NoticeButton.STOP,NoticeButton.COPY_DATE,NoticeButton.OPEN_APP,NoticeButton.QUICK_COPY,
+            NoticeButton.NEW_KLIP,NoticeButton.SEARCH,NoticeButton.COPY_PREVIOUS)
     else CONFIGURABLE_NOTICE_ACTIONS
     return buildList {
         if(hasWayOut)add(NoticeButton.WAY_OUT)

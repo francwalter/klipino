@@ -12,6 +12,8 @@
     <string name="note_folder_name_missing">Enter a name for the folder.</string>
     <!-- What a screen reader says for a folder named like a fixed choice beside it (All, Pinned, No folder) -->
     <string name="folder_named">Folder %1$s</string>
+    <string name="folder_locked_state">Locked</string>
+    <string name="folder_unlocked_state">Unlocked</string>
 
     <!-- The colour of a chip under the search field (All, Pinned, a folder): hold the chip, or name the new folder's colour -->
     <string name="chip_color_title">Colour for %1$s</string>

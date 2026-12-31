@@ -78,9 +78,9 @@ class Backups(
         client.readAll { snapshot,_ -> if(snapshot==null)notify(s(R.string.history_read_failed)) else callback(snapshot) }
     }
     /** [entries] as a file holds them, sensitive deadlines in wall time. */
-    private fun exported(entries:List<Entry>):List<ExportEntry> {
+    private fun exported(entries:List<Entry>,includeEncrypted:Boolean=false):List<ExportEntry> {
         val now=clock.now();val wall=System.currentTimeMillis()
-        return entries.map { HistoryExport.exported(it,now,wall) }
+        return entries.filter { includeEncrypted || !it.encrypted }.map { HistoryExport.exported(it,now,wall) }
     }
     private fun create(name:String,mime:String) {
         try {
@@ -93,7 +93,10 @@ class Backups(
      * time, starting off; with no sensitive entry in scope there is nothing to ask.
      */
     fun export(format:HistoryExport.Format,only:Collection<Long>?=null) = history { snapshot ->
-        val scope=HistoryExport.inScope(snapshot.entries,only,sensitive=true)
+        val locked=FolderLock.configuredFolders(activity)
+        val scope=HistoryExport.inScope(snapshot.entries,only,sensitive=true).filterNot { entry ->
+            entry.encrypted || entry.folder?.let { folder -> locked.any { it.equals(folder,ignoreCase=true) } }==true
+        }
         val sensitive=scope.count { it.sensitive }
         if(scope.isEmpty()) { notify(s(R.string.export_nothing));return@history }
         fun go(include:Boolean) {
@@ -151,16 +154,34 @@ class Backups(
         history { snapshot ->
             val chosen=HistoryExport.inScope(snapshot.entries,only,withSensitive)
             if(chosen.isEmpty() && !(only==null && AutoBackup.images(app).isNotEmpty())) { secret.fill('\u0000');notify(s(R.string.export_nothing));return@history }
-            val list=exported(chosen)
-            val now=System.currentTimeMillis()
-            pendingFailure={ secret.fill('\u0000') };pendingEncrypts=true
-            // The images are listed when the file is written, not before the file picker: one copied again meanwhile has a new name.
-            pendingWrite={ out -> try {
-                val folders=list.mapNotNull { it.folder }
-                list.size to BackupCodec.encrypt(list,secret,out,now,images=if(only==null)AutoBackup.images(app).map { it.second } else emptyList(),
-                    colors=ChipColorStore(app).forBackup(folders),settings=if(only==null)SettingsBackup.collect(app,snapshot,folders.distinct()) else null)
-            } finally { secret.fill('\u0000') } }
-            create(BackupCodec.fileName(now),BackupCodec.MIME)
+            val lockedFolders=FolderLock.configuredFolders(app)
+            val includesLocked=chosen.any { entry ->
+                entry.folder?.let { folder -> lockedFolders.any { it.equals(folder,ignoreCase=true) } }==true
+            }
+            if(includesLocked && !AppLock.available(activity)) {
+                secret.fill('\u0000');notify(s(R.string.folder_lock_screen_lock_required));return@history
+            }
+            fun prepareBackup() {
+                val list=exported(chosen,includeEncrypted=true)
+                val now=System.currentTimeMillis()
+                pendingFailure={ secret.fill('\u0000') };pendingEncrypts=true
+                // The images are listed when the file is written, not before the file picker: one copied again meanwhile has a new name.
+                pendingWrite={ out -> try {
+                    val folders=list.mapNotNull { it.folder }
+                    val lockedSelected=if(only==null)emptySet() else lockedFolders
+                        .filterTo(LinkedHashSet()) { folder -> chosen.any { it.folder.equals(folder,ignoreCase=true) } }
+                    val selectedLockSettings=if(lockedSelected.isEmpty())null else BackupSettings(app=mapOf(
+                        "folder_lock_enabled" to true,
+                        "folder_lock_folders" to FolderLockPrefs.encode(lockedSelected),
+                        "folder_lock_after" to AppSettings(app).folderLockAfter.toString()))
+                    list.size to BackupCodec.encrypt(list,secret,out,now,images=if(only==null)AutoBackup.images(app).map { it.second } else emptyList(),
+                        colors=ChipColorStore(app).forBackup(folders),settings=if(only==null)SettingsBackup.collect(app,snapshot,folders.distinct()) else selectedLockSettings)
+                } finally { secret.fill('\u0000') } }
+                create(BackupCodec.fileName(now),BackupCodec.MIME)
+            }
+            if(includesLocked)AppLock.authenticate(activity) { authenticated ->
+                if(authenticated)prepareBackup() else secret.fill('\u0000')
+            } else prepareBackup()
         }
     }
     fun restore() {
