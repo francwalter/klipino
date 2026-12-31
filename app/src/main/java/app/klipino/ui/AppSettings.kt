@@ -91,6 +91,9 @@ class AppSettings(private val context: Context) {
     var notificationsAsked: Boolean
         get() = flag("notifications_asked", false)
         set(value) { put("notifications_asked", value) }
+    var notificationStatusPrefix: Boolean
+        get() = flag("notification_status_prefix", false)
+        set(value) { put("notification_status_prefix", value) }
     /** The ongoing recorder notification shows no more than three of these actions. */
     var notificationActions:Set<NoticeButton>
         get()=try {

@@ -245,6 +245,11 @@ class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val s
             // Each opens its own page of choices; what the tile opens and what Quick copy does after a pick are on the first.
             quickCopy=preference(R.string.quick_copy,Action.QUICK_COPY)
             preference(R.string.notification_actions,Action.NOTIFICATION_ACTIONS)
+            toggle(R.string.notification_status_prefix,settings.notificationStatusPrefix,R.string.notification_status_prefix_body) { _,value ->
+                settings.notificationStatusPrefix=value
+                client.refreshRecoveryNotice()
+                RecorderAlerts.follow(ui.activity,client.situation(latest))
+            }
             notificationIcon=preference(R.string.notification_icon,Action.NOTIFICATION_ICON)
             widget=preference(R.string.widget_shows,Action.WIDGET)
 

@@ -31,6 +31,8 @@
     <string name="recovery_notification">Recovery notification</string>
     <string name="notification_actions">Notification actions</string>
     <string name="notification_actions_body">Choose up to three actions for the recorder notification. Turn one off before enabling another. Resume or Try again uses a slot; Copy date and Open app take priority over other actions if space is limited. Copy previous copies the second most recent text unless it’s sensitive.</string>
+    <string name="notification_status_prefix">Prefix status notifications with Klipino</string>
+    <string name="notification_status_prefix_body">When on, recorder status titles start with “Klipino:”. Off by default.</string>
     <string name="notification_open_app">Open app</string>
     <string name="notification_app_picker">App picker</string>
     <string name="notification_app_picker_body">Choose an installed app to open from the recorder notification.</string>

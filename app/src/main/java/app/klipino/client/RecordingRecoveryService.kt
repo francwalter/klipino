@@ -157,7 +157,7 @@ class RecordingRecoveryService : Service() {
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(!sound).setShowWhen(false)
             .setVisibility(if(alerting)Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_SECRET)
         // The state under its one name, with its one way out: Resume while paused, the service app while that is not running, and so on.
-        if(stopFailed)builder.setContentTitle(getString(R.string.recovery_stop_failed)) else RecorderAlerts.describe(this,builder,state)
+        if(stopFailed)builder.setContentTitle(RecorderWords.notificationTitle(this,getString(R.string.recovery_stop_failed))) else RecorderAlerts.describe(this,builder,state)
         failure.takeIf { it!=0 && !stopFailed }?.let { getString(it).let { text -> builder.setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)) } }
         val preferences=AppSettings(this)
         var actions=preferences.notificationActions

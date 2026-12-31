@@ -52,7 +52,8 @@ object RecorderAlerts {
      */
     fun describe(context: Context, builder: Notification.Builder, state: Situation): Notification.Builder {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        builder.setContentTitle(RecorderWords.name(context, state))
+        val title = if (state == Situation.PAUSED) context.getString(R.string.notice_pause) else RecorderWords.name(context, state)
+        builder.setContentTitle(RecorderWords.notificationTitle(context, title))
         if (state.needsPerson) RecorderWords.meaning(context, state).let { builder.setContentText(it).setStyle(Notification.BigTextStyle().bigText(it)) }
         val label = RecorderWords.action(context, state) ?: return builder
         val manager = if (state.way != WayOut.OPEN_SERVICE_APP) null else try {
@@ -86,7 +87,7 @@ object RecorderAlerts {
         try {
             channel(context)
             val notice = Notification.Builder(context, CHANNEL).setSmallIcon(AppSettings(context).notificationIconOption.drawable)
-                .setContentTitle(context.getString(R.string.stop_unconfirmed))
+                .setContentTitle(RecorderWords.notificationTitle(context, context.getString(R.string.stop_unconfirmed)))
                 .setVisibility(Notification.VISIBILITY_SECRET).build()
             context.getSystemService(NotificationManager::class.java)?.notify(ID, notice)
         } catch (_: Exception) { }
