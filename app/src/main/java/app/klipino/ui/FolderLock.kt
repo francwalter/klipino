@@ -86,6 +86,16 @@ object FolderLock {
         }
     }
 
+    /** A lock change that removes protection requires fresh phone authentication, even if the folder is already open. */
+    fun authorizeProtectionChange(activity: Activity, done: (Boolean) -> Unit) {
+        if (!AppLock.available(activity)) {
+            Toast.makeText(activity, R.string.folder_lock_screen_lock_required, Toast.LENGTH_LONG).show()
+            done(false)
+            return
+        }
+        AppLock.authenticate(activity, done)
+    }
+
     fun signature(context: Context): List<Any> {
         val settings = AppSettings(context)
         return listOf(settings.folderLockEnabled, FolderLockPrefs.encode(settings.folderLockFolders),

@@ -294,6 +294,14 @@ class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val s
                 if(value && !AppLock.available(ui.activity)) {
                     updating=true;control.isChecked=false;updating=false
                     android.widget.Toast.makeText(ui.activity,R.string.folder_lock_screen_lock_required,android.widget.Toast.LENGTH_LONG).show()
+                } else if(!value && settings.folderLockEnabled && settings.folderLockFolders.isNotEmpty()) {
+                    updating=true;control.isChecked=true;updating=false
+                    FolderLock.authorizeProtectionChange(ui.activity) { authenticated ->
+                        if(authenticated) {
+                            settings.folderLockEnabled=false
+                            folderLockChanged()
+                        }
+                    }
                 } else {
                     settings.folderLockEnabled=value
                     folderLockChanged()
@@ -389,11 +397,19 @@ class SettingsPage(private val ui:Ui,private val pages:DetailPages,private val s
                 val checked=settings.folderLockFolders.any { it.equals(folder,ignoreCase=true) }
                 val control=Switch(ui.activity).apply {
                     text=folder;textSize=16f;ui.switchRoom(this,false);isChecked=checked
-                    setOnCheckedChangeListener { _,value ->
-                        val selected=settings.folderLockFolders.filterNot { it.equals(folder,ignoreCase=true) }.toMutableSet()
-                        if(value)selected+=folder
-                        settings.folderLockFolders=selected
-                        folderLockChanged()
+                    setOnCheckedChangeListener { button,value ->
+                        val protected=settings.folderLockFolders.any { it.equals(folder,ignoreCase=true) }
+                        if(value==protected)return@setOnCheckedChangeListener
+                        fun save() {
+                            val selected=settings.folderLockFolders.filterNot { it.equals(folder,ignoreCase=true) }.toMutableSet()
+                            if(value)selected+=folder
+                            settings.folderLockFolders=selected
+                            folderLockChanged()
+                        }
+                        if(!value && protected) {
+                            updating=true;button.isChecked=true;updating=false
+                            FolderLock.authorizeProtectionChange(ui.activity) { authenticated -> if(authenticated)save() }
+                        } else save()
                     }
                 }
                 ui.styleSwitch(control);folderLockBox.addView(control,LinearLayout.LayoutParams(-1,-2));folderLockBox.row(control)

@@ -1963,7 +1963,11 @@ class MainActivity:Activity() {
                     AppSettings.lockDelays.indexOf(settings.lockAfter)) { settings.lockAfter=AppSettings.lockDelays[it] }
                 SettingsPage.Action.FOLDER_LOCK_AFTER->choiceSheet(R.string.lock_after,listOf(R.string.lock_now,R.string.lock_1,R.string.lock_5),
                     AppSettings.lockDelays.indexOf(settings.folderLockAfter)) {
-                    settings.folderLockAfter=AppSettings.lockDelays[it];settingsPage?.update?.invoke(latest)
+                    val delay=AppSettings.lockDelays[it]
+                    fun save() { settings.folderLockAfter=delay;settingsPage?.update?.invoke(latest) }
+                    if(settings.folderLockEnabled && settings.folderLockFolders.isNotEmpty() && delay>settings.folderLockAfter)
+                        FolderLock.authorizeProtectionChange(this) { if(it)save() }
+                    else save()
                 }
                 SettingsPage.Action.WIDGET->optionPage("widget-options")
                 SettingsPage.Action.QUICK_COPY->optionPage("quick-options")
