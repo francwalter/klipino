@@ -12,6 +12,8 @@ import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+internal fun validExcludedFolders(folders: Set<String>) = folders.all { it.length <= MAX_FOLDER_LENGTH }
+
 /** Shizuku creates this Binder in a distinct shell-UID process, not an Android Service. */
 class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     private val appContext=context.applicationContext
@@ -414,7 +416,7 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
     private fun pageInto(bundle:Bundle,query:String,offset:Int,count:Int,flags:Int,folder:String?=null,
                          excludedFolders:Set<String> = emptySet()):Bundle {
         require(query.length<=512 && offset>=0 && count in 1..200 && flags and VIEW_FLAGS.inv()==0 && (folder?.length?:0)<=MAX_FOLDER_LENGTH) { "INVALID_PAGE_REQUEST" }
-        require(excludedFolders.size<=100 && excludedFolders.all { it.length<=MAX_FOLDER_LENGTH }) { "INVALID_PAGE_REQUEST" }
+        require(validExcludedFolders(excludedFolders)) { "INVALID_PAGE_REQUEST" }
         val (revision,entries)=matching(repo(),query,flags and VIEW_PINNED!=0,folder,flags and VIEW_NO_SENSITIVE!=0,excludedFolders)
         val page=if(offset>=entries.size)emptyList() else entries.subList(offset,minOf(entries.size,offset+count))
         // Sensitive text travels only to a list that asked to show it; the widget never asks.

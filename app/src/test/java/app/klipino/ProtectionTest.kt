@@ -1,6 +1,7 @@
 package app.klipino
 
 import app.klipino.core.*
+import app.klipino.daemon.validExcludedFolders
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -55,6 +56,12 @@ class ProtectionTest {
         repo.addNote("latest", 2)
         assertEquals("protected", repo.previousEntry()?.text)
         assertEquals("Locked", repo.previousEntry()?.folder)
+    }
+
+    @Test fun pageExclusionsAllowMoreThanOneHundredFolders() {
+        val folders = (1..101).mapTo(LinkedHashSet()) { "Folder $it" }
+        assertTrue(validExcludedFolders(folders))
+        assertFalse(validExcludedFolders(folders + "x".repeat(MAX_FOLDER_LENGTH + 1)))
     }
 
     @Test fun freshInstallsKeepFiveThousandAndASavedLimitStays() {
