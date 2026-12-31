@@ -56,6 +56,15 @@ class HistoryUndoTest {
         assertEquals(listOf("later-5", "later-4", "clip-3", "clip-2", "clip-1"), repository.state.entries.map { it.text })
         assertEquals(6L, repository.state.nextId)
     }
+    @Test fun keepsDeletedEntryFoldersUntilUndoIsConsumed() {
+        val (repository, _, _) = fixture()
+        val id = repository.addNote("last in folder", 1, folder = "Work")
+        repository.delete(id)
+        val token = repository.undoToken
+        assertEquals(setOf("Work"), repository.undoFolders)
+        repository.undoDelete(token)
+        assertTrue(repository.undoFolders.isEmpty())
+    }
     @Test fun uniqueRecaptureConsumesUndoWithoutDuplicateOrWrite() {
         val (repository, a, b) = fixture()
         repository.capture("same", 1);repository.capture("other", 2)

@@ -380,6 +380,7 @@ class ClipboardUserService(context: Context) : IClipboardDaemon.Stub() {
             putLong("oldestUnpinned",counted?.oldestUnprotected?:-1);putLong("historyBytes",counted?.bytes?:0)
             putInt("protectedCount",counted?.protectedCount?:0);putLong("protectedBytes",counted?.protectedBytes?:0)
             putLong("undoToken",repo?.undoToken?:0);putLong("undoEntryId",repo?.undoEntryId?:-1)
+            putStringArray("undoFolders",repo?.undoFolders?.toTypedArray()?: emptyArray())
             // The time the Undo can still be used, so its notice can show what is really left.
             putLong("undoLeftMs",repo?.undoLeftMs?:0)
             putLong("sensitiveSkipped",sensitive);putLong("oversizedSkipped",oversized);putLong("unsupportedSkipped",unsupported)

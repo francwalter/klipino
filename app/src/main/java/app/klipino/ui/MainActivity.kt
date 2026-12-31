@@ -455,7 +455,7 @@ class MainActivity:Activity() {
             if(append && result.generation!=generation) { refresh();return }
             if(result.status.containsKey("folders")) {
                 val folders=result.status.getStringArray("folders")?.toList().orEmpty()
-                FolderLock.reconcile(this,folders)
+                FolderLock.reconcile(this,folders+(result.status.getStringArray("undoFolders")?.toList().orEmpty()))
                 if(filter.folder!=null && folders.none { it.equals(filter.folder,ignoreCase=true) }) {
                     filter=DaemonClient.Filter();home.filter=filter;rows=emptyList();home.clearRows();refresh(reset=true);return
                 }

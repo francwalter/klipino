@@ -48,6 +48,7 @@ class HistoryRepository(private val a: Slot, private val b: Slot,
     }
     val undoToken: Long get() = livePending()?.token ?: 0
     val undoEntryId: Long get() = livePending()?.entries?.firstOrNull()?.id ?: -1
+    val undoFolders: Set<String> get() = livePending()?.entries?.mapNotNull { it.folder }?.toSet().orEmpty()
     val undoCount: Int get() = livePending()?.entries?.size ?: 0
     /** How long the pending Undo can still be used, in milliseconds; 0 when there is none. */
     val undoLeftMs: Long get() = livePending()?.let { (UNDO_WINDOW_MS - (monotonicMillis() - it.createdAt)).coerceIn(0, UNDO_WINDOW_MS) } ?: 0
